@@ -1,0 +1,244 @@
+import SwiftUI
+import Vision
+
+enum UtilityError: LocalizedError {
+  case empty, invalidJSON, noText
+  var errorDescription: String? {
+    switch self {
+    case .empty: "请输入内容。"
+    case .invalidJSON: "JSON 无效，请检查括号、双引号和逗号。"
+    case .noText: "选区内没有识别到文字，请调整范围。"
+    }
+  }
+}
+
+enum JSONFormatter {
+  // Validate syntax, then indent the original tokens to preserve duplicate keys and number spelling.
+  static func format(_ source: String) throws -> String {
+    let input = Data(source.utf8)
+    guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw UtilityError.empty
+    }
+    do { _ = try JSONSerialization.jsonObject(with: input, options: .fragmentsAllowed) } catch {
+      throw UtilityError.invalidJSON
+    }
+    var result = ""
+    var depth = 0
+    var inString = false
+    var escaped = false
+    var previous: Unicode.Scalar?
+    func newline() { result += "\n" + String(repeating: "  ", count: depth) }
+    for c in source.unicodeScalars {
+      if inString {
+        result.unicodeScalars.append(c)
+        if escaped {
+          escaped = false
+        } else if c == "\\" {
+          escaped = true
+        } else if c == "\"" {
+          inString = false
+          previous = c
+        }
+        continue
+      }
+      if c == " " || c == "\r" || c == "\n" || c == "\t" { continue }
+      let open = previous == "{" || previous == "["
+      if c == "}" || c == "]" {
+        guard depth > 0 && previous != "," else { throw UtilityError.invalidJSON }
+        depth -= 1
+        if !open { newline() }
+      } else if open || previous == "," {
+        newline()
+      }
+      result.unicodeScalars.append(c)
+      if c == "{" || c == "[" { depth += 1 }
+      if c == "\"" { inString = true }
+      if c == ":" { result += " " }
+      previous = c
+    }
+    return result
+  }
+}
+
+enum ColorSampler {
+  static func hex(_ image: CGImage, at point: CGPoint) throws -> String {
+    let x = max(0, min(Int(point.x), image.width - 1))
+    let y = max(0, min(Int(point.y), image.height - 1))
+    guard let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+      let ctx = Renderer.bitmap(width: 1, height: 1), let data = ctx.data
+    else { throw CaptureError.render }
+    ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let bytes = data.assumingMemoryBound(to: UInt8.self)
+    return String(format: "#%02X%02X%02X", bytes[0], bytes[1], bytes[2])
+  }
+}
+
+actor TextRecognizer {
+  func recognize(_ image: CGImage, rect: CGRect) throws -> String {
+    try Task.checkCancellation()
+    guard let crop = image.cropping(to: rect) else { throw CaptureError.render }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    let supported = try request.supportedRecognitionLanguages()
+    let languages = ["zh-Hans", "en-US"].filter { supported.contains($0) }
+    if !languages.isEmpty { request.recognitionLanguages = languages }
+    try VNImageRequestHandler(cgImage: crop, options: [:]).perform([request])
+    try Task.checkCancellation()
+    let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    guard !lines.isEmpty else { throw UtilityError.noText }
+    return lines.joined(separator: "\n")
+  }
+}
+
+@MainActor final class TextTools: ObservableObject {
+  @Published var json = ""
+  @Published var result = ""
+  @Published var editingJSON = true
+  @Published var message: String?
+  let clipboard: Clipboard
+  init(_ clipboard: Clipboard) { self.clipboard = clipboard }
+  var content: String {
+    get { editingJSON ? json : result }
+    set {
+      if editingJSON { json = newValue } else { result = newValue }
+      message = nil
+    }
+  }
+
+  func apply(format: Bool, copy: Bool) -> Bool {
+    do {
+      guard !content.isEmpty else { throw UtilityError.empty }
+      if format { json = try JSONFormatter.format(json) }
+      if copy { try clipboard.copy(.text(content)) }
+      message = nil
+      return true
+    } catch {
+      message = error.localizedDescription
+      return false
+    }
+  }
+}
+
+struct TextToolView: View {
+  @ObservedObject var tools: TextTools
+  var close: () -> Void
+  @FocusState private var focused: Bool
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      TextEditor(text: $tools.content)
+        .font(tools.editingJSON ? .system(size: 14, design: .monospaced) : .body)
+        .focused($focused)
+        .accessibilityLabel(tools.editingJSON ? "JSON 原文" : "识字结果")
+        .padding(8).background(
+          Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10)
+        )
+        .overlay {
+          RoundedRectangle(cornerRadius: 10)
+            .stroke(
+              focused ? Color.accentColor : Color(nsColor: .separatorColor),
+              lineWidth: focused ? 2 : 1
+            )
+            .allowsHitTesting(false)
+        }
+      if let message = tools.message { Text(message).foregroundStyle(Color.issueText) }
+      HStack {
+        Text("草稿仅保留到退出").font(.callout).foregroundStyle(Color.supportingText)
+        Spacer()
+        if tools.editingJSON {
+          Button("格式化") { _ = tools.apply(format: true, copy: false) }
+          Button("原样复制") { if tools.apply(format: false, copy: true) { close() } }
+        }
+        Button(tools.editingJSON ? "格式化并复制" : "复制") {
+          if tools.apply(format: tools.editingJSON, copy: true) { close() }
+        }.primaryAction()
+      }
+    }.frame(minWidth: 490, minHeight: 250).padding(16).onAppear { focused = true }
+  }
+}
+
+final class TextToolPanel: NSPanel {
+  init(tools: TextTools) {
+    super.init(
+      contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered,
+      defer: false)
+    title = tools.editingJSON ? "格式化 JSON" : "识字结果"
+    isReleasedWhenClosed = false
+    level = .modalPanel
+    contentViewController = NSHostingController(
+      rootView: TextToolView(tools: tools) { [weak self] in self?.close() })
+    setContentSize(.init(width: 560, height: 360))
+    center()
+  }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    handleEditingKey(event) || super.performKeyEquivalent(with: event)
+  }
+  override func cancelOperation(_ sender: Any?) { close() }
+  override func close() {
+    super.close()
+    contentViewController = nil
+  }
+}
+
+@MainActor final class Notice {
+  private(set) var panel: NSPanel?
+  private var timeout: Task<Void, Never>?
+
+  func show(_ text: String, avoiding toolbar: NSView? = nil, open: (() -> Void)? = nil) {
+    dismiss()
+    let content = NSHostingView(
+      rootView: HStack(spacing: 12) {
+        Text(text).lineLimit(2)
+        if let open {
+          Button { [weak self] in
+            self?.dismiss()
+            open()
+          } label: {
+            Text("查看与编辑").fontWeight(.semibold).foregroundStyle(.white)
+              .padding(.horizontal, 12).padding(.vertical, 6)
+              .background(Color(red: 0.03, green: 0.33, blue: 0.74), in: Capsule())
+          }.buttonStyle(.plain)
+        }
+      }.padding(.leading, 16).padding(.trailing, open == nil ? 16 : 6).padding(
+        .vertical, open == nil ? 10 : 6
+      ).frame(maxWidth: 420)
+        .floatingControls(radius: 20).padding(6))
+    guard
+      let screen = toolbar?.window?.screen ?? NSScreen.screens.first(where: {
+        $0.frame.contains(NSEvent.mouseLocation)
+      })
+        ?? NSScreen.main
+    else { return }
+    let size = content.fittingSize
+    var frame = NSRect(
+      x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.maxY - size.height - 18,
+      width: size.width, height: size.height)
+    if let toolbar, let window = toolbar.window, window.isVisible {
+      toolbar.superview?.layoutSubtreeIfNeeded()
+      let controls = window.convertToScreen(toolbar.convert(toolbar.bounds, to: nil))
+      if !toolbar.isHidden && controls.insetBy(dx: -8, dy: -8).intersects(frame) {
+        frame.origin.y = screen.visibleFrame.minY + 18
+      }
+    }
+    let p = NSPanel(
+      contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    p.level = .popUpMenu
+    p.isOpaque = false
+    p.backgroundColor = .clear
+    p.hidesOnDeactivate = false
+    p.isReleasedWhenClosed = false
+    p.contentView = content
+    p.orderFrontRegardless()
+    panel = p
+    timeout = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(open == nil ? 2 : 5)) } catch { return }
+      self?.dismiss()
+    }
+  }
+  func dismiss() {
+    timeout?.cancel()
+    timeout = nil
+    panel?.close()
+    panel = nil
+  }
+}

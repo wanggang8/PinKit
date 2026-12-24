@@ -1,0 +1,444 @@
+import Carbon.HIToolbox
+import SwiftUI
+
+struct HistorySettings: View {
+  @ObservedObject var history: HistoryService
+  let close: () -> Void
+  @State private var confirming = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("仅存本机，最多 100 条或 200 MiB。关闭记录会保留已有内容。").foregroundStyle(Color.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
+          GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+              Toggle("记录截图（复制、保存和贴出选区）", isOn: $history.policy.captures)
+              Toggle("记录其他复制内容（文字、识字结果、普通图片）", isOn: $history.policy.copies)
+              Toggle("包含其他应用的剪贴板内容", isOn: $history.policy.external)
+                .disabled(!history.policy.copies)
+              if history.restricted {
+                HStack {
+                  Text("外部记录已暂停，请在系统设置中允许粘贴。").foregroundStyle(Color.issueText)
+                  Button("重新检查") { history.configureObservation() }
+                }
+              }
+              TextField("排除应用的 Bundle ID，用逗号分隔", text: $history.policy.excluded)
+                .accessibilityLabel("排除应用").disabled(!history.policy.external)
+              Text("设置排除后会跳过未知来源。未标记的密码等敏感内容可能被记录。")
+                .foregroundStyle(Color.supportingText).font(.callout)
+            }.padding(6)
+          }.fixedSize(horizontal: false, vertical: true)
+          Toggle("暂停全部记录", isOn: $history.policy.paused)
+          if let issue = history.issue { Text(issue).foregroundStyle(Color.issueText) }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
+      }
+      HStack {
+        Button("清空全部历史…", role: .destructive) { confirming = true }
+        Spacer()
+        Button("完成", action: close).keyboardShortcut(.defaultAction).primaryAction()
+      }
+    }.padding(18)
+      .alert("清空全部历史和收藏？", isPresented: $confirming) {
+        Button("取消", role: .cancel) {}
+        Button("清空", role: .destructive) { Task { await history.clear() } }
+      } message: {
+        Text("此操作不能撤销。剪贴板、已保存文件和桌面贴图不受影响。")
+      }
+  }
+}
+
+enum HistoryFilter: String, CaseIterable {
+  case all = "全部"
+  case captures = "截图"
+  case images = "图片"
+  case text = "文本"
+  case stars = "收藏"
+  func includes(_ row: HistoryRow) -> Bool {
+    switch self {
+    case .all: true
+    case .captures: row.kind == .capture
+    case .images: row.kind != .text
+    case .text: row.kind == .text
+    case .stars: row.star
+    }
+  }
+}
+
+@MainActor final class HistoryModel: ObservableObject {
+  let history: HistoryService
+  let pins: PinBoard
+  var dismiss: () -> Void = {}
+  var openPrivacy: () -> Void = {}
+  @Published private(set) var rows: [HistoryRow] = []
+  @Published var query = "" { didSet { selected = results.first?.id } }
+  @Published var filter: HistoryFilter = .all { didSet { selected = results.first?.id } }
+  @Published var selected: String?
+  @Published private(set) var undoItem: (entry: HistoryStore.Entry, row: HistoryRow, index: Int)?
+  @Published var error: String?
+  @Published private(set) var loading = true
+  private var active = true
+  private var working = false
+
+  init(history: HistoryService, pins: PinBoard) {
+    self.history = history
+    self.pins = pins
+  }
+  var results: [HistoryRow] {
+    rows.filter { row in
+      guard filter.includes(row) else { return false }
+      let tag = row.kind == .capture ? "截图 图片" : row.kind == .image ? "图片" : "文本"
+      return query.isEmpty
+        || (row.title + " " + tag + " " + row.dimensions).localizedCaseInsensitiveContains(query)
+    }
+  }
+  var current: HistoryRow? { rows.first { $0.id == selected } }
+
+  func load() async {
+    guard active, loading else { return }
+    history.checkForChange()
+    await history.flush()
+    do {
+      let values = try await history.store.list()
+      guard active, loading else { return }
+      rows = values
+      selected = results.first?.id
+    } catch {
+      guard active, loading else { return }
+      self.error = error.localizedDescription
+    }
+    loading = false
+  }
+  func close() {
+    active = false
+    undoItem = nil
+    rows = []
+    selected = nil
+    query = ""
+  }
+  func step(_ delta: Int) {
+    let list = results
+    guard !list.isEmpty else { return }
+    let i = list.firstIndex { $0.id == selected } ?? 0
+    selected = list[min(list.count - 1, max(0, i + delta))].id
+  }
+
+  enum Action { case copy, pin, star, remove }
+  func act(_ action: Action, on row: HistoryRow?) async {
+    guard active, !working, let id = row?.id, let row = rows.first(where: { $0.id == id }) else {
+      return
+    }
+    working = true
+    error = nil
+    defer { working = false }
+    let index = results.firstIndex { $0.id == row.id } ?? 0
+    do {
+      switch action {
+      case .copy, .pin:
+        let clip = try await history.store.clip(row.id)
+        guard active else { return }
+        if action == .copy { try history.clipboard.copy(clip) } else { try pins.pin(clip) }
+        dismiss()
+      case .star:
+        try await history.store.star(row)
+        if let i = rows.firstIndex(where: { $0.id == row.id }) { rows[i].star.toggle() }
+      case .remove:
+        await history.flush()
+        guard active else { return }
+        let removed = try await history.store.remove(row)
+        guard active, let position = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        undoItem = (removed, rows[position], position)
+        rows.remove(at: position)
+      }
+      if !results.contains(where: { $0.id == selected }) {
+        let list = results
+        selected = list.isEmpty ? nil : list[min(index, list.count - 1)].id
+      }
+    } catch { self.error = error.localizedDescription }
+  }
+  func undo() async {
+    guard active, !working, let undoItem else { return }
+    working = true
+    defer { working = false }
+    do {
+      try await history.store.restore(undoItem.entry)
+      guard active else { return }
+      self.undoItem = nil
+      error = nil
+      // Keep the panel snapshot stable until the next open, including keyboard shortcuts.
+      rows.insert(undoItem.row, at: undoItem.index)
+      if results.contains(where: { $0.id == undoItem.row.id }) { selected = undoItem.row.id }
+    } catch { self.error = error.localizedDescription }
+  }
+}
+
+private struct Thumbnail: View {
+  let row: HistoryRow
+  let store: HistoryStore
+  let size: Int
+  @State private var image: CGImage?
+  @State private var failed = false
+  var body: some View {
+    Group {
+      if let image {
+        Image(decorative: image, scale: 2).resizable().scaledToFit()
+      } else {
+        Image(systemName: failed ? "exclamationmark.triangle" : "photo").foregroundStyle(
+          Color.supportingText)
+      }
+    }.onDisappear { image = nil }.task(id: row.id) {
+      image = nil
+      failed = false
+      do {
+        let value = try await store.thumbnail(row.id, size: size)
+        if !Task.isCancelled { image = value }
+      } catch { failed = true }
+    }
+  }
+}
+
+private struct HistoryTextPreview: View {
+  let row: HistoryRow
+  let model: HistoryModel
+  @State private var text: String?
+
+  var body: some View {
+    ScrollView {
+      Text(text ?? row.title).textSelection(.enabled).frame(
+        maxWidth: .infinity, alignment: .leading)
+    }.task {
+      do {
+        let value = try await model.history.store.clip(row.id)
+        if !Task.isCancelled { text = value.text }
+      } catch { if !Task.isCancelled { model.error = error.localizedDescription } }
+    }
+  }
+}
+
+struct HistoryView: View {
+  @ObservedObject var model: HistoryModel
+  @ObservedObject var history: HistoryService
+  @FocusState private var search: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass").foregroundStyle(Color.supportingText)
+        TextField("搜索截图和剪贴板", text: $model.query).textFieldStyle(.plain).font(.title3).focused(
+          $search)
+        Button(action: model.dismiss) {
+          Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.supportingText)
+            .frame(width: 24, height: 24).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("关闭历史")
+      }
+      .padding(.horizontal, 14).padding(.vertical, 7)
+      .floatingControls(radius: 20)
+      Picker("筛选", selection: $model.filter) {
+        ForEach(HistoryFilter.allCases, id: \.self) { filter in Text(filter.rawValue).tag(filter) }
+      }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
+      Divider()
+      if model.loading {
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if model.results.isEmpty {
+        ContentUnavailableView {
+          Label(emptyTitle, systemImage: model.query.isEmpty ? "clock" : "magnifyingglass")
+            .foregroundStyle(Color.supportingText)
+        } description: {
+          Text(emptyHelp).foregroundStyle(Color.supportingText)
+        } actions: {
+          if !history.policy.enabled || history.policy.paused {
+            Button("打开历史与隐私设置") { model.openPrivacy() }
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        HStack(spacing: 12) {
+          ScrollViewReader { scroll in
+            ScrollView {
+              LazyVStack(spacing: 2) {
+                ForEach(model.results) { row in entry(row).id(row.id) }
+              }
+            }.onChange(of: model.selected) { _, value in if let value { scroll.scrollTo(value) } }
+          }.frame(width: 322)
+          Divider()
+          if let row = model.current {
+            VStack(alignment: .leading) {
+              if row.kind == .text {
+                HistoryTextPreview(row: row, model: model)
+              } else {
+                Thumbnail(row: row, store: history.store, size: 620).frame(
+                  maxWidth: .infinity, maxHeight: .infinity)
+                Text((row.kind == .capture ? "截图" : "图片") + " · " + row.dimensions + " 像素").font(
+                  .caption
+                ).foregroundStyle(Color.supportingText)
+              }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).id(row.id)
+          }
+        }
+      }
+      Divider()
+      HStack {
+        if let error = model.error ?? history.issue {
+          Text(error).foregroundStyle(Color.issueText)
+        } else if model.undoItem != nil {
+          Text("已从历史移除")
+          Button("撤销") { Task { await model.undo() } }
+        } else if !model.results.isEmpty {
+          Text("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制").foregroundStyle(Color.supportingText)
+        }
+        Spacer()
+        if !history.policy.enabled {
+          Text("记录已关闭")
+        } else if history.policy.paused {
+          Text("已暂停")
+        } else if history.restricted {
+          Text("外部记录已暂停")
+        }
+      }.font(.callout).frame(minHeight: 16)
+    }.padding(18).frame(width: 650, height: 460).ignoresSafeArea(.container, edges: .top)
+      .background(Color(nsColor: .windowBackgroundColor))
+      .onAppear { search = true }
+      .task { await model.load() }
+  }
+
+  private var emptyTitle: String {
+    if !model.query.isEmpty { return "没有匹配项" }
+    if !history.policy.enabled { return "历史记录未开启" }
+    if history.policy.paused { return "已暂停记录" }
+    if model.filter == .captures && !history.policy.captures { return "截图记录未开启" }
+    if model.filter == .text && !history.policy.copies { return "其他复制记录未开启" }
+    return model.filter == .stars ? "还没有收藏" : "暂无记录"
+  }
+  private var emptyHelp: String {
+    if !model.query.isEmpty { return "试试其他关键词或分类。" }
+    if !history.policy.enabled { return "在「设置 → 历史与隐私」中选择要记录的内容。" }
+    return "检查「历史与隐私」里的记录范围。"
+  }
+
+  private func entry(_ row: HistoryRow) -> some View {
+    HStack(spacing: 6) {
+      Button {
+        Task { await model.act(.copy, on: row) }
+      } label: {
+        HStack {
+          if row.kind == .text {
+            Image(systemName: "text.alignleft").frame(width: 46).foregroundStyle(
+              Color.supportingText)
+          } else {
+            Thumbnail(row: row, store: history.store, size: 100).frame(width: 46, height: 34)
+              .clipShape(RoundedRectangle(cornerRadius: 4))
+          }
+          VStack(alignment: .leading, spacing: 3) {
+            Text(row.title).lineLimit(1).fontWeight(.medium)
+            HStack(spacing: 3) {
+              Text(row.updated.formatted(.relative(presentation: .named)))
+              if row.kind != .text { Text("· " + row.dimensions) }
+            }.font(.caption).foregroundStyle(Color.supportingText).lineLimit(1)
+          }
+          Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, minHeight: 51, alignment: .leading).contentShape(Rectangle())
+      }.buttonStyle(.plain).help("复制并关闭")
+      if row.kind != .text { icon("pin", "直接贴图", .pin, row) }
+      icon(row.star ? "star.fill" : "star", row.star ? "取消收藏" : "收藏", .star, row)
+      icon("trash", "移除", .remove, row)
+    }.padding(.horizontal, 7)
+      .background(
+        model.selected == row.id ? Color.accentColor.opacity(0.18) : .clear,
+        in: RoundedRectangle(cornerRadius: 8)
+      )
+      .onHover { inside in if inside { model.selected = row.id } }
+  }
+  private func icon(
+    _ name: String, _ help: String, _ action: HistoryModel.Action, _ row: HistoryRow
+  ) -> some View {
+    Button {
+      Task {
+        await model.act(action, on: row)
+        search = true
+      }
+    } label: {
+      Image(systemName: name).frame(width: 24, height: 30).contentShape(Rectangle())
+    }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+  }
+}
+
+final class HistoryWindow: NSPanel, NSWindowDelegate {
+  let model: HistoryModel
+  var onClose: () -> Void = {}
+  init(history: HistoryService, pins: PinBoard) {
+    let model = HistoryModel(history: history, pins: pins)
+    self.model = model
+    super.init(
+      contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered,
+      defer: false)
+    title = "截图与剪贴板历史"
+    titleVisibility = .hidden
+    titlebarAppearsTransparent = true
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      standardWindowButton(button)?.isHidden = true
+    }
+    isReleasedWhenClosed = false
+    level = .modalPanel
+    delegate = self
+    model.dismiss = { [weak self] in self?.close() }
+    contentViewController = NSHostingController(
+      rootView: HistoryView(model: model, history: history))
+    setContentSize(NSSize(width: 650, height: 460))
+    center()
+  }
+  func windowDidResignKey(_ notification: Notification) { if isVisible { close() } }
+  func windowWillClose(_ notification: Notification) {
+    delegate = nil
+    model.close()
+    contentViewController = nil
+    onClose()
+  }
+  override func sendEvent(_ event: NSEvent) {
+    if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
+      if event.type == .keyDown && event.keyCode == kVK_Escape {
+        let marked = editor.markedRange()
+        editor.insertText("", replacementRange: marked)
+        editor.inputContext?.discardMarkedText()
+        return
+      }
+      super.sendEvent(event)
+      return
+    }
+    if event.type == .keyDown && !event.isARepeat
+      && (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter)
+      && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    {
+      activate(model.current)
+      return
+    }
+    if event.type == .keyDown,
+      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    {
+      switch Int(event.keyCode) {
+      case kVK_Escape:
+        close()
+        return
+      case kVK_UpArrow:
+        model.step(-1)
+        return
+      case kVK_DownArrow:
+        model.step(1)
+        return
+      default: break
+      }
+    }
+    super.sendEvent(event)
+  }
+  private func activate(_ row: HistoryRow?) {
+    Task { await model.act(.copy, on: row) }
+  }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+      let text = event.charactersIgnoringModifiers, let number = Int(text), (1...9).contains(number)
+    {
+      let rows = model.results
+      if number <= rows.count && !event.isARepeat { activate(rows[number - 1]) }
+      return true
+    }
+    return handleEditingKey(event) || super.performKeyEquivalent(with: event)
+  }
+}

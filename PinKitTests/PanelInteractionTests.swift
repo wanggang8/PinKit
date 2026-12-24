@@ -1,0 +1,418 @@
+import AppKit
+import Carbon.HIToolbox
+import XCTest
+
+@testable import PinKit
+
+@MainActor final class PanelInteractionTests: XCTestCase {
+  private func withPreferences(_ run: @MainActor (Preferences, TestBoard) async throws -> Void)
+    async throws
+  {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let board = TestBoard()
+    let prefs = Preferences(
+      defaults: defaults, clipboard: Clipboard(board), store: HistoryStore(url: nil))
+    defer {
+      prefs.history.stop()
+      prefs.shortcut.stop()
+      defaults.removePersistentDomain(forName: suite)
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    try await run(prefs, board)
+  }
+
+  private func key(
+    _ code: Int, _ text: String, in window: NSWindow, flags: NSEvent.ModifierFlags = []
+  ) throws {
+    window.sendEvent(
+      try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: text,
+          charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))))
+  }
+
+  private func buttons(_ root: any NSAccessibilityProtocol) -> [any NSAccessibilityProtocol] {
+    if root.accessibilityRole() == .button { return [root] }
+    return (root.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+      .flatMap { buttons($0) }
+  }
+
+  private func press(_ title: String, in window: NSWindow) throws {
+    let choices = buttons(window)
+    let labels = choices.map {
+      [$0.accessibilityLabel(), $0.accessibilityTitle()].compactMap { $0 }
+    }
+    let index = try XCTUnwrap(
+      labels.firstIndex { $0.contains(title) }, "Expected \(title) in \(labels)")
+    _ = choices[index].accessibilityPerformPress()
+  }
+
+  private func click(_ window: NSWindow, at point: CGPoint) throws {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      NSApp.postEvent(event, atStart: false)
+    }
+  }
+
+  private func waitUntil(
+    _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertTrue(condition(), file: file, line: line)
+  }
+
+  func testHistoryClearCancelAndConfirm() async throws {
+    try await withPreferences { prefs, board in
+      let store = prefs.history.store
+      board.external("keep")
+      try await store.record(.text("test"))
+      let original = try await store.list()
+      try await store.star(XCTUnwrap(original.first))
+      prefs.historyVisible = true
+      let window = SettingsWindow(prefs)
+      defer {
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        window.close()
+      }
+      window.makeKeyAndOrderFront(nil)
+      try await Task.sleep(for: .milliseconds(200))
+      for answer in ["取消", "清空"] {
+        try click(window, at: CGPoint(x: 79, y: 30))
+        try await waitUntil { window.attachedSheet?.isKeyWindow == true }
+        let dialog = try XCTUnwrap(window.attachedSheet)
+        try press(answer, in: dialog)
+        try await waitUntil { window.attachedSheet == nil && window.isKeyWindow }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(window.attachedSheet)
+        let rows = try await store.list()
+        if answer == "取消" {
+          XCTAssertEqual(rows.map(\.id), original.map(\.id))
+          XCTAssertTrue(rows.first?.star == true)
+        } else {
+          XCTAssertTrue(rows.isEmpty)
+        }
+        XCTAssertEqual(board.text, "keep")
+      }
+    }
+  }
+
+  func testRecordingTabMovesFocus() async throws {
+    try await withPreferences { prefs, _ in
+      let window = SettingsWindow(prefs)
+      defer { window.close() }
+      window.makeKeyAndOrderFront(nil)
+      try await Task.sleep(for: .milliseconds(180))
+      try click(window, at: CGPoint(x: 385, y: 365))
+      try await Task.sleep(for: .milliseconds(100))
+      XCTAssertEqual(prefs.recording, .capture)
+      for target in [Command.pin, .capture] {
+        let before = window.firstResponder
+        try key(
+          kVK_Tab, target == .pin ? "\t" : "\u{19}", in: window, flags: target == .pin ? [] : .shift
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(prefs.recording)
+        XCTAssertNotNil(window.firstResponder)
+        XCTAssertFalse(before === window.firstResponder)
+        try key(kVK_Space, " ", in: window)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(prefs.recording, target)
+      }
+      try key(kVK_Escape, "\u{1b}", in: window)
+      XCTAssertNil(prefs.recording)
+      XCTAssertTrue(window.isKeyWindow)
+      XCTAssertEqual(prefs.bindings.count, 2)
+    }
+  }
+}
+
+extension PanelInteractionTests {
+  private enum Exit: CaseIterable { case closeButton, escape, outside, settings, copy, pin }
+
+  private func exerciseExits(track: @MainActor (Exit, HistoryWindow) -> Void) async throws {
+    try await withPreferences { prefs, board in
+      let store = prefs.history.store
+      let pins = PinBoard(clipboard: prefs.history.clipboard)
+      defer { for pin in pins.windows { pin.close() } }
+      let image = try sampleClip()
+      let independent = try PinWindow(
+        clip: image, screen: XCTUnwrap(NSScreen.main), offset: 0,
+        clipboard: prefs.history.clipboard)
+      independent.orderFront(nil)
+      defer { independent.close() }
+      for exit in Exit.allCases {
+        try await store.clear()
+        try await store.record(image)
+        try await store.record(.text("remove me"))
+        board.external("untouched")
+        let panel = HistoryWindow(history: prefs.history, pins: pins)
+        let model = panel.model
+        track(exit, panel)
+        var closes = 0
+        panel.onClose = { closes += 1 }
+        defer { panel.close() }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        try await waitUntil { panel.isKeyWindow && !model.loading }
+        let target = try XCTUnwrap(model.rows.first { $0.kind == .text })
+        await model.act(.remove, on: target)
+        model.filter = .captures
+        model.query = "截图"
+        XCTAssertNotNil(model.undoItem)
+        XCTAssertEqual(model.results.count, 1)
+        try await Task.sleep(for: .milliseconds(100))
+        switch exit {
+        case .closeButton:
+          try click(panel, at: CGPoint(x: panel.frame.width - 44, y: panel.frame.height - 37))
+        case .escape: try key(kVK_Escape, "\u{1b}", in: panel)
+        case .outside:
+          let blank = NSWindow(
+            contentRect: NSRect(x: 35, y: 150, width: 150, height: 100), styleMask: [.titled],
+            backing: .buffered, defer: false)
+          blank.isReleasedWhenClosed = false
+          defer { blank.close() }
+          blank.orderFront(nil)
+          try click(blank, at: CGPoint(x: 70, y: 50))
+          try await waitUntil { blank.isKeyWindow }
+        case .settings:
+          let window = SettingsWindow(prefs)
+          defer { window.close() }
+          window.makeKeyAndOrderFront(nil)
+          try await waitUntil { window.isKeyWindow }
+        case .copy: try click(panel, at: CGPoint(x: 115, y: panel.frame.height - 147))
+        case .pin: try click(panel, at: CGPoint(x: 261, y: panel.frame.height - 147))
+        }
+        try await waitUntil { closes == 1 }
+        XCTAssertFalse(panel.isVisible, "\(exit)")
+        XCTAssertNil(model.undoItem)
+        XCTAssertTrue(model.query.isEmpty)
+        XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertNil(model.current)
+        XCTAssertNil(panel.contentViewController)
+        XCTAssertTrue(independent.isVisible)
+        if exit == .copy {
+          XCTAssertEqual(board.items.first?.data(forType: .png), image.data)
+        } else {
+          XCTAssertEqual(board.text, "untouched")
+        }
+        if exit == .pin { XCTAssertEqual(pins.windows.count, 1) }
+      }
+    }
+  }
+
+  func testUndoLifetimeForEachExit() {
+    var released: [Exit: () -> Bool] = [:]
+    // Check weak references after XCTest's event loop drains its autorelease pool.
+    autoreleasepool {
+      let finished = expectation(description: "history exits")
+      Task { @MainActor in
+        defer { finished.fulfill() }
+        do {
+          try await exerciseExits { kind, panel in
+            released[kind] = { [weak host = panel.contentViewController] in host == nil }
+          }
+        } catch { XCTFail(String(describing: error)) }
+      }
+      wait(for: [finished], timeout: 30)
+    }
+    XCTAssertEqual(released.count, Exit.allCases.count)
+    for (exit, isReleased) in released { XCTAssertTrue(isReleased(), "still retained: \(exit)") }
+  }
+
+  func testHistoryKeyboardCopiesHighlightedRowWithSameSizedThumbnails() async throws {
+    try await withPreferences { prefs, board in
+      let store = prefs.history.store
+      let original = try sampleClip()
+      let source = try testFrame(width: 600, height: 400)
+      var selection = try XCTUnwrap(Selection(source.display.bounds))
+      selection.marks = [
+        Annotation(
+          tool: .arrow, ink: .white, width: 10,
+          points: [CGPoint(x: 32, y: 42), CGPoint(x: 470, y: 260)])
+      ]
+      let marked = Clip(kind: .capture, data: try Renderer.png(source.image, selection: selection))
+      try await store.record(original)
+      try await store.record(marked)
+      let panel = HistoryWindow(
+        history: prefs.history, pins: PinBoard(clipboard: prefs.history.clipboard))
+      defer { panel.close() }
+      panel.makeKeyAndOrderFront(nil)
+      try await waitUntil { !panel.model.loading && panel.firstResponder is NSTextView }
+      let entries = panel.model.rows
+      XCTAssertEqual(entries.count, 2)
+      let a = try await store.thumbnail(XCTUnwrap(entries.first).id, size: 100)
+      let b = try await store.thumbnail(XCTUnwrap(entries.last).id, size: 100)
+      XCTAssertEqual(a.width, b.width)
+      XCTAssertNotEqual(a.dataProvider?.data as Data?, b.dataProvider?.data as Data?)
+      panel.model.selected = entries.first?.id
+      try key(kVK_DownArrow, "\u{F701}", in: panel)
+      XCTAssertEqual(panel.model.selected, entries.last?.id)
+      XCTAssertEqual(board.writes, 0)
+      try await store.record(.text("background"))
+      try key(kVK_Return, "\r", in: panel)
+      try await waitUntil { !panel.isVisible }
+      XCTAssertEqual(board.writes, 1)
+      XCTAssertEqual(board.items.first?.data(forType: .png), original.data)
+    }
+  }
+}
+
+extension PanelInteractionTests {
+  func testMenuAndMouseWorkflowWithNoBindings() async throws {
+    try await withPreferences { prefs, board in
+      prefs.update(nil, for: .capture)
+      prefs.update(nil, for: .history)
+      let app = AppDelegate()
+      app.configure(preferences: prefs)
+      let menu = try XCTUnwrap(app.status.menu)
+      let session = try XCTUnwrap(app.session)
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString + ".png")
+      defer {
+        session.finish()
+        session.notice.dismiss()
+        for pin in session.pins.windows { pin.close() }
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        try? FileManager.default.removeItem(at: file)
+      }
+      @MainActor func choose(_ name: String) throws {
+        app.menuNeedsUpdate(menu)
+        let index = try XCTUnwrap(menu.items.firstIndex { $0.title == name && !$0.isHidden })
+        menu.performActionForItem(at: index)
+      }
+      let source = try testFrame(width: 800, height: 520)
+      session.freeze = { [source] }
+      session.savePNG = { data in
+        try await ImageOutput.write(data, to: file)
+        return true
+      }
+      session.presentAlert = { alert in
+        XCTFail(alert.informativeText)
+        return .cancel
+      }
+      XCTAssertTrue(prefs.bindings.isEmpty)
+      try session.pins.pin(sampleClip())
+      let reference = try XCTUnwrap(session.pins.windows.first)
+      try choose("区域截图")
+      await session.task?.value
+      let panel = try XCTUnwrap(
+        NSApp.windows.compactMap { $0 as? CapturePanel }.first { $0.isVisible })
+      let view = panel.canvas
+      let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+      @MainActor func drag(_ a: CGPoint, _ b: CGPoint) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+          let event = try XCTUnwrap(
+            NSEvent.mouseEvent(
+              with: type, location: view.convert(type == .leftMouseDown ? a : b, to: nil),
+              modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+              pressure: 1))
+          NSApp.postEvent(event, atStart: false)
+        }
+      }
+      @MainActor func toolbar(_ label: String) throws {
+        view.layoutSubtreeIfNeeded()
+        let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == label })
+        XCTAssertFalse(view.toolbar.isHidden)
+        try click(
+          panel, at: button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+      }
+      try drag(CGPoint(x: 0, y: 0), CGPoint(x: 800, y: 520))
+      try await waitUntil { view.editor.selection != nil }
+      try toolbar("箭头")
+      try drag(CGPoint(x: 75, y: 65), CGPoint(x: 310, y: 270))
+      try await waitUntil { view.editor.selection?.marks.count == 1 }
+      let selection = try XCTUnwrap(view.editor.selection)
+      XCTAssertEqual(selection.marks.first?.tool, .arrow)
+      XCTAssertEqual(selection.rect, view.bounds)
+      try choose("隐藏工具栏")
+      XCTAssertTrue(view.hiddenTools)
+      XCTAssertFalse(reference.isVisible)
+      try choose("显示工具栏")
+      XCTAssertFalse(view.hiddenTools)
+      XCTAssertTrue(reference.isVisible)
+      XCTAssertEqual(view.editor.selection, selection)
+      XCTAssertTrue(view.editor.canUndo)
+      try toolbar("保存 PNG ⌘S")
+      try await waitUntil {
+        FileManager.default.fileExists(atPath: file.path) && session.task == nil
+      }
+      let png = try Data(contentsOf: file)
+      XCTAssertEqual(png, try Renderer.png(source.image, selection: selection))
+      XCTAssertEqual(board.writes, 0)
+      try toolbar("复制截图 ⌘C")
+      try await waitUntil { session.activeCanvas == nil }
+      XCTAssertEqual(board.items.first?.data(forType: .png), png)
+      XCTAssertEqual(board.writes, 1)
+    }
+  }
+}
+
+extension PanelInteractionTests {
+  func testHoverThenArrowAndReturnUseTheSameRow() async throws {
+    try await withPreferences { prefs, board in
+      let store = prefs.history.store
+      for i in 1...3 { try await store.record(.text("line-\(i)")) }
+      let panel = HistoryWindow(
+        history: prefs.history, pins: PinBoard(clipboard: prefs.history.clipboard))
+      defer { panel.close() }
+      await panel.model.load()
+      panel.model.query = "line-"
+      let rows = panel.model.results
+      XCTAssertEqual(rows.count, 3)
+      let first = try XCTUnwrap(rows.first)
+      panel.model.selected = rows.last?.id
+      let pointer = NSEvent.mouseLocation
+      panel.setFrameTopLeftPoint(CGPoint(x: pointer.x - 110, y: pointer.y + 146))
+      panel.makeKeyAndOrderFront(nil)
+      try await Task.sleep(for: .milliseconds(300))
+      let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+      try XCTSkipUnless(
+        CGRect(x: 18, y: panel.frame.height - 172, width: 322, height: 51).contains(point),
+        "The pointer must stay on the first row without moving the user's cursor.")
+      try await waitUntil { panel.model.selected == first.id }
+      XCTAssertEqual(board.writes, 0)
+      try key(kVK_DownArrow, "\u{F701}", in: panel)
+      try await Task.sleep(for: .milliseconds(180))
+      XCTAssertEqual(panel.model.current?.title, "line-2")
+      try key(kVK_Return, "\r", in: panel)
+      try await waitUntil { !panel.isVisible }
+      XCTAssertEqual(board.text, "line-2")
+      XCTAssertEqual(board.writes, 1)
+    }
+  }
+
+  func testHistoryMarkedTextAndEscapeStayInsideEditor() async throws {
+    try await withPreferences { prefs, board in
+      try await prefs.history.store.record(.text("safe"))
+      let panel = HistoryWindow(
+        history: prefs.history, pins: PinBoard(clipboard: prefs.history.clipboard))
+      defer { panel.close() }
+      panel.makeKeyAndOrderFront(nil)
+      try await waitUntil { panel.firstResponder is NSTextView && !panel.model.loading }
+      let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+      editor.insertText("s", replacementRange: NSRange(location: NSNotFound, length: 0))
+      editor.setMarkedText(
+        "a", selectedRange: NSRange(location: 1, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0))
+      XCTAssertTrue(editor.hasMarkedText())
+      try key(kVK_Escape, "\u{1b}", in: panel)
+      XCTAssertTrue(panel.isVisible)
+      XCTAssertEqual(board.writes, 0)
+      XCTAssertFalse(editor.hasMarkedText())
+      XCTAssertEqual(editor.string, "s")
+      try key(kVK_Escape, "\u{1b}", in: panel)
+      try await waitUntil { !panel.isVisible }
+      XCTAssertEqual(board.writes, 0)
+    }
+  }
+}

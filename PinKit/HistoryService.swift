@@ -1,0 +1,177 @@
+import AppKit
+import Combine
+
+struct HistoryPolicy: Codable, Equatable {
+  var captures = false
+  var copies = false { didSet { if !copies { external = false } } }
+  var external = false
+  var paused = false
+  var excluded = ""
+
+  var enabled: Bool { captures || copies }
+  var observes: Bool { !paused && external && copies }
+  var exclusions: Set<String> {
+    Set(
+      excluded.lowercased().split(whereSeparator: { $0 == "," || $0.isWhitespace || $0 == "，" })
+        .map(String.init))
+  }
+  func accepts(_ clip: Clip) -> Bool {
+    clip.canRecord && !paused && (clip.kind == .capture ? captures : copies)
+  }
+}
+
+@MainActor final class HistoryService: NSObject, ObservableObject {
+  let store: HistoryStore
+  let clipboard: Clipboard
+  private let defaults: UserDefaults
+  private var timer: Timer?
+  private var count = 0
+  private var pending: [UUID: Task<Void, Never>] = [:]
+  private var lastWrite: Task<Void, Never>?
+  private var sleeping = false
+  private(set) var revision: UInt64 = 0
+  var onClear: () -> Void = {}
+  var onFailure: (String) -> Void = { _ in }
+  var hasPendingWrites: Bool { !pending.isEmpty }
+  @Published var issue: String? { didSet { if let issue, issue != oldValue { onFailure(issue) } } }
+  @Published var restricted = false
+  @Published var policy: HistoryPolicy {
+    didSet {
+      guard policy != oldValue else { return }
+      cancelWrites()
+      do { defaults.set(try JSONEncoder().encode(policy), forKey: "historyPolicy") } catch {
+        issue = error.localizedDescription
+      }
+      configureObservation()
+    }
+  }
+
+  init(defaults: UserDefaults, clipboard: Clipboard, store: HistoryStore) {
+    self.store = store
+    self.defaults = defaults
+    self.clipboard = clipboard
+    if let data = defaults.data(forKey: "historyPolicy") {
+      do { policy = try JSONDecoder().decode(HistoryPolicy.self, from: data) } catch {
+        policy = HistoryPolicy()
+        issue = "历史偏好无法读取，记录已关闭。"
+      }
+    } else {
+      policy = HistoryPolicy()
+    }
+    super.init()
+    clipboard.onCopy = { [weak self] in self?.record($0) }
+    let center = NSWorkspace.shared.notificationCenter
+    center.addObserver(
+      self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+    configureObservation()
+  }
+
+  @objc private func sleep() {
+    sleeping = true
+    configureObservation()
+  }
+  @objc private func wake() {
+    sleeping = false
+    configureObservation()
+  }
+
+  private var canObserve: Bool {
+    if #available(macOS 15.4, *), clipboard.board.name == .general {
+      switch clipboard.board.accessBehavior {
+      case .alwaysAllow, .default: return true
+      case .alwaysDeny, .ask: return false
+      @unknown default: return false
+      }
+    }
+    return true
+  }
+  func configureObservation() {
+    timer?.invalidate()
+    timer = nil
+    clipboard.exclusions = policy.exclusions
+    restricted = false
+    guard policy.observes, !sleeping else { return }
+    guard canObserve else {
+      restricted = true
+      return
+    }
+    count = clipboard.board.changeCount
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.checkForChange()
+      }
+    }
+    timer.tolerance = 0.2
+    self.timer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+  func checkForChange() {
+    guard let observation = timer else { return }
+    let startedAt = revision
+    guard canObserve else {
+      cancelWrites()
+      configureObservation()
+      return
+    }
+    let next = clipboard.board.changeCount
+    guard next != count else { return }
+    count = next
+    guard next != clipboard.ownChange else { return }
+    do {
+      let item = try clipboard.read(manualPin: false)
+      // A pasteboard provider may run a nested event loop during a read.
+      guard timer === observation, revision == startedAt else { return }
+      guard canObserve else {
+        cancelWrites()
+        configureObservation()
+        return
+      }
+      if let item { record(item) }
+    } catch { issue = error.localizedDescription }
+  }
+
+  func record(_ clip: Clip) {
+    guard policy.accepts(clip) else { return }
+    let id = UUID()
+    let previous = lastWrite
+    let captures = policy.captures
+    let task = Task {
+      defer { pending[id] = nil }
+      await previous?.value
+      guard !Task.isCancelled else { return }
+      do {
+        try await store.record(clip, allowCaptures: captures)
+        issue = nil
+      } catch is CancellationError {
+        return
+      } catch { issue = "未保存到历史。" + error.localizedDescription }
+    }
+    pending[id] = task
+    lastWrite = task
+  }
+
+  func flush() async { await lastWrite?.value }
+  private func cancelWrites() {
+    revision &+= 1
+    for task in pending.values { task.cancel() }
+  }
+
+  func clear() async {
+    cancelWrites()
+    if timer != nil { count = clipboard.board.changeCount }
+    onClear()
+    do {
+      try await store.clear()
+      issue = nil
+    } catch { issue = error.localizedDescription }
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
+  }
+}

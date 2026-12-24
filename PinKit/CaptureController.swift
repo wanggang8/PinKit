@@ -1,0 +1,307 @@
+import AppKit
+import ScreenCaptureKit
+
+final class CapturePanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+
+  override func resignKey() {
+    canvas.endPan()
+    super.resignKey()
+  }
+
+  let canvas: CaptureView
+
+  init(frame: FrozenDisplay) {
+    canvas = CaptureView(frame: frame)
+    super.init(
+      contentRect: frame.display.bounds, styleMask: .borderless,
+      backing: .buffered, defer: false)
+    isReleasedWhenClosed = false
+    hasShadow = false
+    hidesOnDeactivate = false
+    level = .floating
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    isExcludedFromWindowsMenu = true
+    contentView = canvas
+  }
+}
+
+@MainActor
+final class CaptureController {
+  let pins: PinBoard
+  let notice = Notice()
+  var freeze: () async throws -> [FrozenDisplay] = ScreenCapture().freeze
+  var onPermissionNeeded: (Bool) -> Void = { _ in }
+  var savePNG: (Data) async throws -> Bool = ImageOutput.save
+  var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+  var recognizeText: @MainActor (CGImage, CGRect) async throws -> String = {
+    [recognizer = TextRecognizer()] in try await recognizer.recognize($0, rect: $1)
+  }
+  var onResult: (String) -> Void = { _ in }
+  var editResult: () -> Void = {}
+  private(set) var recognition: Task<Void, Never>?
+  private var standaloneColor = false
+  private let settings: Preferences
+  private var panels: [CapturePanel] = []
+  private(set) var task: Task<Void, Never>?
+  private var previousApplication: NSRunningApplication?
+
+  init(settings: Preferences, pins: PinBoard) {
+    self.settings = settings
+    self.pins = pins
+  }
+  func resume() {
+    guard let panel = panels.first else { return }
+    NSApp.activate(ignoringOtherApps: true)
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(panel.canvas)
+  }
+  func toggleTools() {
+    guard let view = activeCanvas else { return }
+    view.toggleTools()
+    pins.hidden = view.picking || view.hiddenTools
+  }
+  func pin() {
+    if let view = activeCanvas {
+      view.pinSelection()
+      return
+    }
+    do { try pins.paste() } catch { showError(error, title: "无法贴图") }
+  }
+  enum Destination { case save, copy, pin }
+
+  var activeCanvas: CaptureView? {
+    panels.first { $0.canvas.editor.selection != nil }?.canvas
+  }
+
+  enum Purpose { case capture, color, ocr }
+
+  func cancelRecognition() {
+    guard recognition != nil else { return }
+    recognition?.cancel()
+    endRecognition()
+  }
+
+  private func endRecognition() {
+    recognition = nil
+    for panel in panels where panel.canvas.recognizing {
+      panel.canvas.recognizing = false
+      panel.canvas.busy = false
+    }
+  }
+
+  func start(_ purpose: Purpose = .capture) {
+    guard task == nil, NSApp.modalWindow == nil else { return }
+    cancelRecognition()
+    if let canvas = activeCanvas {
+      if canvas.picking && purpose != .color { completeColor(nil) }
+      if purpose == .ocr {
+        canvas.recognizeSelection()
+        return
+      }
+      if purpose == .color {
+        pins.hidden = true
+        canvas.picking = true
+        return
+      }
+    }
+    if let canvas = activeCanvas, canvas.hasEdits {
+      let alert = NSAlert()
+      alert.window.level = .modalPanel
+      alert.messageText = "要开始新的截图吗？"
+      alert.informativeText = "新截图会丢弃当前标注和撤销记录。"
+      alert.addButton(withTitle: "继续编辑").keyEquivalent = "\r"
+      alert.addButton(withTitle: "放弃并新截").hasDestructiveAction = true
+      guard presentAlert(alert) == .alertSecondButtonReturn else { return }
+    }
+    if panels.isEmpty {
+      previousApplication = NSWorkspace.shared.frontmostApplication
+    }
+    task = Task {
+      defer { task = nil }
+      do {
+        let frames = try await freeze()
+        try Task.checkCancellation()
+        onPermissionNeeded(false)
+        present(frames, purpose: purpose)
+      } catch {
+        guard !Task.isCancelled else { return }
+        if panels.isEmpty { previousApplication = nil }
+        if error as? CaptureError == .permission || (error as? SCStreamError)?.code == .userDeclined
+        {
+          onPermissionNeeded(true)
+        } else {
+          report(error)
+        }
+      }
+    }
+  }
+
+  func present(_ frames: [FrozenDisplay], purpose: Purpose) {
+    for panel in panels { panel.close() }
+    standaloneColor = purpose == .color
+    pins.hidden = standaloneColor
+    panels = frames.map { CapturePanel(frame: $0) }
+    NSApp.activate(ignoringOtherApps: true)
+    for panel in panels {
+      panel.canvas.picking = standaloneColor
+      panel.canvas.recognizing = purpose == .ocr
+      panel.canvas.onCancel = { [weak self] in
+        guard let self else { return }
+        if recognition != nil { cancelRecognition() } else { finish() }
+      }
+      panel.canvas.onColor = { [weak self] in self?.completeColor($0) }
+      panel.canvas.onOCR = { [weak self, weak panel] selection in
+        guard let panel else { return }
+        self?.recognize(panel.canvas, selection: selection, closeOnSuccess: false)
+      }
+      panel.canvas.onSelection = { [weak self, weak panel] in
+        guard let self, let panel else { return }
+        for other in panels where other !== panel { other.close() }
+        panels = [panel]
+        pins.hidden = false
+        if panel.canvas.recognizing, let selection = panel.canvas.editor.selection {
+          recognize(panel.canvas, selection: selection, closeOnSuccess: true)
+        } else if settings.quick {
+          panel.canvas.output(save: false)
+        }
+      }
+      panel.canvas.onVisibility = { [weak self] in self?.toggleTools() }
+      panel.canvas.onPin = { [weak self, weak panel] selection in
+        guard let panel else { return }
+        self?.deliver(panel.canvas, selection: selection, to: .pin)
+      }
+      panel.canvas.onOutput = { [weak self, weak panel] selection, save in
+        guard let panel else { return }
+        self?.deliver(panel.canvas, selection: selection, to: save ? .save : .copy)
+      }
+      panel.orderFront(nil)
+      panel.makeFirstResponder(panel.canvas)
+    }
+    let current = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
+    current?.makeKeyAndOrderFront(nil)
+  }
+
+  private func completeColor(_ value: String?) {
+    if let value {
+      do {
+        try pins.clipboard.copy(.text(value))
+        notice.show(value + " 已复制")
+      } catch { showError(error, title: "未能复制色值") }
+    }
+    if standaloneColor {
+      finish()
+    } else {
+      activeCanvas?.picking = false
+      pins.hidden = activeCanvas?.hiddenTools == true
+    }
+  }
+
+  private func recognize(_ view: CaptureView, selection: Selection, closeOnSuccess: Bool) {
+    guard recognition == nil else { return }
+    view.busy = true
+    view.recognizing = true
+    let image = view.frameImage.image
+    let change = pins.clipboard.board.changeCount
+    let revision = settings.history.revision
+    recognition = Task {
+      do {
+        let text = try await recognizeText(image, selection.rect)
+        try Task.checkCancellation()
+        endRecognition()
+        guard pins.clipboard.board.changeCount == change else {
+          notice.show("剪贴板已更新，未复制识字结果。", avoiding: view.toolbar)
+          return
+        }
+        onResult(text)
+        do {
+          try pins.clipboard.copy(.text(text), record: revision == settings.history.revision)
+        } catch {
+          notice.show(error.localizedDescription, avoiding: view.toolbar, open: editResult)
+          return
+        }
+        if closeOnSuccess { finish() }
+        notice.show("文字已复制", avoiding: view.toolbar, open: editResult)
+      } catch {
+        guard recognition != nil && !Task.isCancelled else { return }
+        endRecognition()
+        notice.show(error.localizedDescription, avoiding: view.toolbar)
+      }
+    }
+  }
+
+  private func deliver(_ view: CaptureView, selection: Selection, to destination: Destination) {
+    guard task == nil else { return }
+    view.busy = true
+    let image = view.frameImage.image
+    let history = settings.history
+    let revision = history.revision
+    task = Task {
+      defer {
+        task = nil
+        view.busy = false
+      }
+      do {
+        let data = try await Task.detached(priority: .userInitiated) {
+          try Renderer.png(image, selection: selection)
+        }.value
+        try Task.checkCancellation()
+        let clip = Clip(kind: .capture, data: data)
+        switch destination {
+        case .save:
+          if try await savePNG(data), !Task.isCancelled, revision == history.revision {
+            history.record(clip)
+          }
+        case .copy:
+          try pins.clipboard.copy(clip, record: revision == history.revision)
+          finish()
+        case .pin:
+          try pins.pin(clip)
+          if revision == history.revision { history.record(clip) }
+          finish()
+        }
+      } catch {
+        if !Task.isCancelled { report(error) }
+      }
+    }
+  }
+
+  func displaysChanged() {
+    guard !panels.isEmpty || task != nil else { return }
+    guard let view = activeCanvas, let window = view.window else {
+      finish()
+      report(CaptureError.displayChanged)
+      return
+    }
+    let screen =
+      Display.connected.first { $0.id == view.frameImage.display.id } ?? Display.connected.first
+    guard let screen else {
+      finish()
+      return
+    }
+    window.setFrame(screen.bounds, display: true)
+    view.needsLayout = true
+    view.needsDisplay = true
+  }
+
+  func finish() {
+    cancelRecognition()
+    pins.hidden = false
+    task?.cancel()
+    for panel in panels { panel.close() }
+    panels.removeAll()
+    if NSApp.isActive, let previousApplication, previousApplication != .current {
+      previousApplication.activate()
+    }
+    previousApplication = nil
+  }
+
+  private func report(_ error: Error) {
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.window.level = .modalPanel
+    alert.messageText = "未能完成截图"
+    alert.informativeText = error.localizedDescription
+    _ = presentAlert(alert)
+  }
+}

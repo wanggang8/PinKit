@@ -1,0 +1,130 @@
+import CoreGraphics
+
+struct ImageSpace: Equatable {
+  let pixels: CGSize
+  let viewport: CGRect
+
+  init(pixels: CGSize, bounds: CGRect) {
+    self.pixels = pixels
+    let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
+    let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
+    viewport = CGRect(
+      x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+      width: size.width, height: size.height)
+  }
+
+  var scale: CGFloat { viewport.width / pixels.width }
+
+  func pixel(_ point: CGPoint) -> CGPoint {
+    CGPoint(
+      x: min(pixels.width, max(0, (point.x - viewport.minX) / scale)),
+      y: min(pixels.height, max(0, (point.y - viewport.minY) / scale)))
+  }
+
+  func viewRect(_ rect: CGRect) -> CGRect {
+    CGRect(
+      x: viewport.minX + rect.minX * scale, y: viewport.minY + rect.minY * scale,
+      width: rect.width * scale, height: rect.height * scale)
+  }
+
+  static func rectangle(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+    CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+  }
+}
+
+enum Handle: CaseIterable {
+  case nw, n, ne, e, se, s, sw, w
+
+  func point(in r: CGRect) -> CGPoint {
+    switch self {
+    case .nw: CGPoint(x: r.minX, y: r.minY)
+    case .n: CGPoint(x: r.midX, y: r.minY)
+    case .ne: CGPoint(x: r.maxX, y: r.minY)
+    case .e: CGPoint(x: r.maxX, y: r.midY)
+    case .se: CGPoint(x: r.maxX, y: r.maxY)
+    case .s: CGPoint(x: r.midX, y: r.maxY)
+    case .sw: CGPoint(x: r.minX, y: r.maxY)
+    case .w: CGPoint(x: r.minX, y: r.midY)
+    }
+  }
+
+  static func hit(_ p: CGPoint, in r: CGRect) -> Handle? {
+    let dx = min(12, r.width / 5)
+    let dy = min(12, r.height / 5)
+    return allCases.first {
+      let h = $0.point(in: r)
+      return abs(h.x - p.x) <= dx && abs(h.y - p.y) <= dy
+    }
+  }
+
+  func resize(_ r: CGRect, by delta: CGPoint, within size: CGSize) -> CGRect {
+    var left = r.minX
+    var right = r.maxX
+    var top = r.minY
+    var bottom = r.maxY
+    let limit = Selection.minimum
+    switch self {
+    case .nw, .w, .sw: left = min(right - limit, max(0, left + delta.x))
+    case .ne, .e, .se: right = max(left + limit, min(size.width, right + delta.x))
+    default: break
+    }
+    switch self {
+    case .nw, .n, .ne: top = min(bottom - limit, max(0, top + delta.y))
+    case .sw, .s, .se: bottom = max(top + limit, min(size.height, bottom + delta.y))
+    default: break
+    }
+    return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+  }
+}
+
+struct Selection: Equatable {
+  static let minimum: CGFloat = 24
+  var rect: CGRect
+  var marks: [Annotation] = []
+
+  init?(_ rect: CGRect) {
+    guard rect.width >= Self.minimum, rect.height >= Self.minimum else { return nil }
+    self.rect = rect.integral
+  }
+
+  mutating func move(by delta: CGPoint, within size: CGSize) {
+    let x = max(-rect.minX, min(delta.x, size.width - rect.maxX))
+    let y = max(-rect.minY, min(delta.y, size.height - rect.maxY))
+    rect = rect.offsetBy(dx: x, dy: y)
+    for i in marks.indices {
+      marks[i].offset.x += x
+      marks[i].offset.y += y
+    }
+  }
+}
+
+struct Editor {
+  private(set) var selection: Selection?
+  private var past: [Selection] = []
+  private var future: [Selection] = []
+  var canUndo: Bool { !past.isEmpty }
+  var canRedo: Bool { !future.isEmpty }
+  var hasMarks: Bool {
+    selection?.marks.isEmpty == false || past.contains { !$0.marks.isEmpty }
+      || future.contains { !$0.marks.isEmpty }
+  }
+
+  mutating func commit(_ next: Selection) {
+    guard next != selection else { return }
+    if let selection { past.append(selection) }
+    selection = next
+    future.removeAll()
+  }
+
+  mutating func undo() {
+    guard let selection, let previous = past.popLast() else { return }
+    future.append(selection)
+    self.selection = previous
+  }
+
+  mutating func redo() {
+    guard let selection, let next = future.popLast() else { return }
+    past.append(selection)
+    self.selection = next
+  }
+}

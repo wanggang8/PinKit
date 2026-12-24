@@ -1,0 +1,220 @@
+import AppKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+  private(set) var status: NSStatusItem!
+  private let permissionItem = NSMenuItem(
+    title: "打开录屏权限设置…", action: #selector(openScreenPrivacy), keyEquivalent: "")
+  private let permissionHint = NSMenuItem(
+    title: "允许录屏后，请退出并重新打开拾屏", action: nil, keyEquivalent: "")
+  private let permissionSeparator = NSMenuItem.separator()
+  private var settings: Preferences!
+  private var preferencesWindow: SettingsWindow?
+  private var commands: [Command: NSMenuItem] = [:]
+  private var tools: TextTools!
+  private var toolPanel: TextToolPanel?
+  private let resultItem = NSMenuItem(
+    title: "上次识字结果…", action: #selector(editResult), keyEquivalent: "")
+  private var historyWindow: HistoryWindow?
+  private var pins: PinBoard!
+  private let resumeItem = NSMenuItem(title: "继续编辑截图", action: #selector(resume), keyEquivalent: "")
+  private let visibilityItem = NSMenuItem(
+    title: "隐藏工具栏", action: #selector(toggleTools), keyEquivalent: "")
+  private(set) var session: CaptureController!
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    guard !ProcessInfo.processInfo.environment.keys.contains("XCTestConfigurationFilePath") else {
+      return
+    }
+    configure(preferences: Preferences())
+    if let message = settings.message {
+      session.notice.show(message)
+    } else if !UserDefaults.standard.bool(forKey: "didShowShortcutHint") {
+      let hints = [Command.history, .capture].compactMap { command in
+        settings.shortcut.active(command).map { command.name + " " + $0.label }
+      }
+      if !hints.isEmpty { session.notice.show(hints.joined(separator: "   ·   ")) }
+      UserDefaults.standard.set(true, forKey: "didShowShortcutHint")
+    }
+  }
+
+  func configure(preferences model: Preferences) {
+    settings = model
+    model.registerShortcuts()
+    let menu = NSMenu()
+    menu.delegate = self
+    menu.autoenablesItems = false
+    let history = model.history
+    pins = PinBoard(clipboard: history.clipboard)
+    session = CaptureController(settings: model, pins: pins)
+    tools = TextTools(history.clipboard)
+    session.onResult = { [weak self] text in self?.tools.result = text }
+    session.editResult = { [weak self] in self?.editResult() }
+    history.onFailure = { [weak self] in self?.session.notice.show($0) }
+    history.onClear = { [weak self] in self?.historyWindow?.close() }
+    pins.onReturn = { [weak self] in self?.session.resume() }
+    permissionItem.target = self
+    permissionItem.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil)
+    permissionHint.isEnabled = false
+    for item in [permissionItem, permissionHint, permissionSeparator] {
+      item.isHidden = true
+      menu.addItem(item)
+    }
+    session.onPermissionNeeded = { [weak self] needed in
+      self?.showPermissionHelp(needed)
+    }
+    for command in Command.allCases {
+      if command == .ocr {
+        resumeItem.target = self
+        resumeItem.isHidden = true
+        menu.addItem(resumeItem)
+        visibilityItem.target = self
+        visibilityItem.isHidden = true
+        menu.addItem(visibilityItem)
+        menu.addItem(.separator())
+      }
+      let item = menu.addItem(
+        withTitle: command.name, action: #selector(runCommand(_:)), keyEquivalent: "")
+      item.target = self
+      item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+      item.representedObject = command
+      commands[command] = item
+    }
+    resultItem.target = self
+    resultItem.isHidden = true
+    menu.addItem(resultItem)
+    menu.addItem(.separator())
+    let preferences = menu.addItem(
+      withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+    preferences.target = self
+    preferences.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+    menu.addItem(
+      withTitle: "退出拾屏", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    status.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "拾屏")
+    status.button?.toolTip = "拾屏"
+    status.menu = menu
+    settings.shortcut.onPress = { [weak self] command in
+      guard let self, settings.recording == nil else { return }
+      run(command)
+    }
+  }
+
+  private func showPermissionHelp(_ needed: Bool) {
+    guard permissionItem.isHidden == needed else { return }
+    for item in [permissionItem, permissionHint, permissionSeparator] {
+      item.isHidden = !needed
+    }
+    status.length = needed ? NSStatusItem.variableLength : NSStatusItem.squareLength
+    status.button?.imagePosition = needed ? .imageLeading : .imageOnly
+    status.button?.title = needed ? "录屏权限" : ""
+    status.button?.toolTip = needed ? CaptureError.permission.localizedDescription : "拾屏"
+  }
+
+  @objc private func openScreenPrivacy() {
+    guard
+      let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
+      NSWorkspace.shared.open(url)
+    else {
+      session.notice.show("请在系统设置的「隐私与安全性」中打开录屏权限。")
+      return
+    }
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    visibilityItem.isHidden = session?.activeCanvas == nil
+    resumeItem.isHidden = visibilityItem.isHidden || pins.windows.isEmpty
+    visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? "显示工具栏" : "隐藏工具栏"
+    resultItem.isHidden = tools.result.isEmpty
+    for (action, item) in commands {
+      let title = action == .ocr ? (session.activeCanvas == nil ? "框选识字" : "识别选区文字") : action.name
+      item.title = title + (settings.shortcut.active(action).map { "    " + $0.label } ?? "")
+    }
+  }
+
+  @objc private func resume() { session.resume() }
+  @objc private func toggleTools() { session.toggleTools() }
+
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    session?.displaysChanged()
+    pins?.reposition()
+  }
+
+  @objc private func openSettings() {
+    session.cancelRecognition()
+    toolPanel?.close()
+    historyWindow?.close()
+    if settings.history.restricted { settings.history.configureObservation() }
+    if preferencesWindow == nil { preferencesWindow = SettingsWindow(settings) }
+    NSApp.activate(ignoringOtherApps: true)
+    preferencesWindow?.level = .modalPanel
+    preferencesWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  @objc private func runCommand(_ sender: NSMenuItem) {
+    if let command = sender.representedObject as? Command { run(command) }
+  }
+  private func showHistory() {
+    if let historyWindow {
+      historyWindow.close()
+      return
+    }
+    let window = HistoryWindow(history: settings.history, pins: pins)
+    historyWindow = window
+    window.model.openPrivacy = { [weak self] in
+      self?.settings.historyVisible = true
+      self?.openSettings()
+    }
+    window.onClose = { [weak self] in self?.historyWindow = nil }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  @objc private func editResult() { showTool(json: false) }
+
+  private func showTool(json: Bool) {
+    session.cancelRecognition()
+    historyWindow?.close()
+    toolPanel?.close()
+    tools.editingJSON = json
+    tools.message = nil
+    let panel = TextToolPanel(tools: tools)
+    toolPanel = panel
+    NSApp.activate(ignoringOtherApps: true)
+    panel.makeKeyAndOrderFront(nil)
+  }
+
+  private func run(_ command: Command) {
+    guard NSApp.modalWindow == nil else { return }
+    session.cancelRecognition()
+    session.notice.dismiss()
+    toolPanel?.close()
+    preferencesWindow?.close()
+    if command != .history { historyWindow?.close() }
+    switch command {
+    case .capture: session.start()
+    case .pin: session.pin()
+    case .history: showHistory()
+    case .json: showTool(json: true)
+    case .ocr: session.start(.ocr)
+    case .color: session.start(.color)
+    }
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let history = settings?.history, history.hasPendingWrites else { return .terminateNow }
+    history.stop()
+    Task {
+      await history.flush()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    settings?.history.stop()
+    settings?.shortcut.stop()
+    if let status { NSStatusBar.system.removeStatusItem(status) }
+  }
+}
