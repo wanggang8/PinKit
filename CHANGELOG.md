@@ -1,5 +1,13 @@
 # 更新记录 · Changelog
 
+## 0.3.10 · 预览版 / Preview
+
+- 菜单栏图标补上箭头。截图、框选识字和取色窗口覆盖菜单栏，贴图和保存对话框仍位于选区之上。
+- 发布构建要求固定的签名证书，避免不同版本使用临时签名造成录屏授权失效。首次切换签名身份可能需要再次授权。
+
+- Added the pointer to the menu bar icon. Capture, OCR and color sampling now cover the menu bar while pins and dialogs stay above the selection.
+- Release packages require a persistent signing identity. Switching from an ad hoc build may require a fresh Screen Recording grant.
+
 ## [0.3.9](https://github.com/wanggang8/PinKit/releases/tag/v0.3.9) · 预览版 / Preview
 
 - 默认跟随系统语言，可以在菜单栏或设置中即时切换简体中文和英文。保留贴图、草稿、历史和快捷键。

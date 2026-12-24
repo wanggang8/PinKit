@@ -19,7 +19,7 @@ final class CapturePanel: NSPanel {
     isReleasedWhenClosed = false
     hasShadow = false
     hidesOnDeactivate = false
-    level = .floating
+    level = .pinKitCapture
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     isExcludedFromWindowsMenu = true
     contentView = canvas
@@ -107,7 +107,7 @@ final class CaptureController {
     }
     if let canvas = activeCanvas, canvas.hasEdits {
       let alert = NSAlert()
-      alert.window.level = .modalPanel
+      alert.window.level = .pinKitDialog
       alert.messageText = tr("要开始新的截图吗？")
       alert.informativeText = tr("新截图会丢弃当前标注和撤销记录。")
       alert.addButton(withTitle: tr("继续编辑")).keyEquivalent = "\r"
@@ -140,6 +140,7 @@ final class CaptureController {
   func present(_ frames: [FrozenDisplay], purpose: Purpose) {
     for panel in panels { panel.close() }
     standaloneColor = purpose == .color
+    pins.capturing = true
     pins.hidden = standaloneColor
     panels = frames.map { CapturePanel(frame: $0) }
     NSApp.activate(ignoringOtherApps: true)
@@ -286,6 +287,7 @@ final class CaptureController {
 
   func finish() {
     cancelRecognition()
+    pins.capturing = false
     pins.hidden = false
     task?.cancel()
     for panel in panels { panel.close() }
@@ -299,7 +301,7 @@ final class CaptureController {
   private func report(_ error: Error) {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.window.level = .modalPanel
+    alert.window.level = .pinKitDialog
     alert.messageText = tr("未能完成截图")
     alert.informativeText = error.localizedDescription
     _ = presentAlert(alert)

@@ -105,8 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(preferences)
     menu.addItem(quit)
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    status.button?.image = NSImage(
-      systemSymbolName: "viewfinder", accessibilityDescription: tr("拾屏"))
+    status.button?.image = StatusIcon.make()
     status.menu = menu
     NotificationCenter.default.addObserver(
       self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
@@ -190,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if settings.history.restricted { settings.history.configureObservation() }
     if preferencesWindow == nil { preferencesWindow = SettingsWindow(settings) }
     NSApp.activate(ignoringOtherApps: true)
-    preferencesWindow?.level = .modalPanel
+    preferencesWindow?.level = .pinKitDialog
     preferencesWindow?.makeKeyAndOrderFront(nil)
   }
 

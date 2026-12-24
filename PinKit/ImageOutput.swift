@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum ImageOutput {
   static func save(_ data: Data) async throws -> Bool {
     let panel = NSSavePanel()
-    panel.level = .modalPanel
+    panel.level = .pinKitDialog
     panel.allowedContentTypes = [.png]
     panel.nameFieldStringValue =
       tr("拾屏") + " " + Date.now.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")

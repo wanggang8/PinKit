@@ -392,7 +392,7 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
       standardWindowButton(button)?.isHidden = true
     }
     isReleasedWhenClosed = false
-    level = .modalPanel
+    level = .pinKitDialog
     delegate = self
     model.dismiss = { [weak self] in self?.close() }
     let host = NSHostingController(rootView: HistoryView(model: model, history: history))

@@ -70,6 +70,7 @@ final class ScreenCapture {
       }
       let filter = SCContentFilter(
         display: display, excludingApplications: ownApps, exceptingWindows: [])
+      if #available(macOS 14.2, *) { filter.includeMenuBar = true }
       let config = SCStreamConfiguration()
       config.captureResolution = .best
       config.width = Int((filter.contentRect.width * CGFloat(filter.pointPixelScale)).rounded())

@@ -262,3 +262,17 @@ extension NavigationTests {
     }
   }
 }
+
+extension NavigationTests {
+  func testStatusTemplateHasPointerInsideViewfinder() async throws {
+    try await withApp { app, _, _ in
+      let icon = try XCTUnwrap(app.status.button?.image)
+      XCTAssertTrue(icon.isTemplate)
+      let rep = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(icon.tiffRepresentation)))
+      let center = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
+      XCTAssertGreaterThan(center.alphaComponent, 0.8)
+      let gap = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: 1))
+      XCTAssertLessThan(gap.alphaComponent, 0.2)
+    }
+  }
+}

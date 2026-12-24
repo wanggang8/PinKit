@@ -1,7 +1,16 @@
 #!/bin/bash
-# Build a universal preview without a signing identity or keychain access.
+# Local test builds can be ad hoc. A release must use the configured identity.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+identity=${PINKIT_SIGNING_IDENTITY:-}
+if [[ -n "$identity" && ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "Expected a code signing certificate SHA-1 fingerprint." >&2
+  exit 1
+fi
+if [[ -n "${1:-}" && -z "$identity" ]]; then
+  echo "Refusing an ad hoc release. Set PINKIT_SIGNING_IDENTITY to the existing signing certificate." >&2
+  exit 1
+fi
 mkdir -p build dist
 work=$(mktemp -d "$PWD/build/package.XXXXXX")
 device=""
@@ -25,12 +34,29 @@ if [[ -n "${1:-}" && "$1" != "v$version" ]]; then
   exit 1
 fi
 
+if [[ -n "$identity" ]]; then
+  keychain=${PINKIT_KEYCHAIN:-"$HOME/Library/Keychains/login.keychain-db"}
+  codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none \
+    --options runtime --entitlements PinKit/PinKit.entitlements "$app"
+fi
+
 verify_app() {
-  codesign --verify --all-architectures --strict --deep --verbose=2 "$1"
+  if [[ -n "$identity" ]]; then
+    local requirement="identifier \"io.github.wanggang8.PinKit\" and certificate leaf = H\"$identity\""
+    codesign --verify --all-architectures --strict --deep --verbose=2 -R="$requirement" "$1"
+    local dr
+    dr=$(codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p')
+    if [[ -z "$dr" || "$dr" == *cdhash* ]]; then
+      echo "Missing or build-specific designated requirement" >&2
+      exit 1
+    fi
+  else
+    codesign --verify --all-architectures --strict --deep --verbose=2 "$1"
+  fi
   for arch in arm64 x86_64; do
     lipo "$1/Contents/MacOS/PinKit" -verify_arch "$arch"
     info=$(codesign -dv --arch "$arch" "$1" 2>&1)
-    grep -Fx 'Signature=adhoc' <<<"$info"
+    if [[ -z "$identity" ]]; then grep -Fx 'Signature=adhoc' <<<"$info"; fi
     grep -Fx 'Identifier=io.github.wanggang8.PinKit' <<<"$info"
   done
   if LC_ALL=C grep -aFq "$PWD/" "$1/Contents/MacOS/PinKit"; then
@@ -45,6 +71,7 @@ verify_app() {
 verify_app "$app"
 
 name="PinKit-$version-$number-universal.dmg"
+if [[ -z "$identity" ]]; then name="PinKit-$version-$number-adhoc.dmg"; fi
 dmg="$work/$name"
 mkdir "$work/payload"
 ditto "$app" "$work/payload/拾屏.app"

@@ -675,3 +675,95 @@ extension WindowTests {
     XCTAssertTrue(panel.firstResponder === view)
   }
 }
+
+extension WindowTests {
+  func testTopEdgeSelectionIncludesMenuBarOnEveryScreen() throws {
+    let displays = Display.connected
+    XCTAssertFalse(displays.isEmpty)
+    for display in displays {
+      let image = try testFrame(
+        width: Int(display.bounds.width * display.scale),
+        height: Int(display.bounds.height * display.scale)
+      ).image
+      let panel = CapturePanel(frame: FrozenDisplay(display: display, image: image))
+      defer { panel.close() }
+      panel.orderFrontRegardless()
+      XCTAssertEqual(panel.frame, display.bounds)
+      XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
+      XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.popUpMenu.rawValue)
+      let view = panel.canvas
+      let start = CGPoint(x: display.bounds.width - 200, y: 0)
+      let end = CGPoint(x: start.x + 150, y: 24)
+      try move(.leftMouseDown, start, in: view)
+      try move(.leftMouseDragged, end, in: view)
+      try move(.leftMouseUp, end, in: view)
+      view.layoutSubtreeIfNeeded()
+      let selection = try XCTUnwrap(view.editor.selection)
+      XCTAssertEqual(
+        selection.rect,
+        CGRect(
+          x: start.x * display.scale, y: 0, width: 150 * display.scale, height: 24 * display.scale))
+      let data = try Renderer.png(image, selection: selection)
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+      XCTAssertEqual(bitmap.pixelsHigh, Int(24 * display.scale))
+      XCTAssertEqual(bitmap.pixelsWide, Int(150 * display.scale))
+      if let screen = panel.screen {
+        let toolbar = panel.convertToScreen(view.convert(view.toolbar.frame, to: nil))
+        XCTAssertTrue(screen.visibleFrame.contains(toolbar))
+      }
+    }
+  }
+}
+
+extension WindowTests {
+  func testCaptureReceivesWindowServerHitsOverMenuBar() async throws {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    try XCTSkipIf(
+      session?["CGSSessionScreenIsLocked"] as? Bool == true
+        || CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+      "An unlocked display is required for WindowServer hit testing.")
+    let display = try XCTUnwrap(Display.connected.first)
+    let image = try testFrame(width: Int(display.bounds.width), height: Int(display.bounds.height))
+      .image
+    let panel = CapturePanel(frame: FrozenDisplay(display: display, image: image))
+    defer { panel.close() }
+    panel.makeKeyAndOrderFront(nil)
+    panel.orderFrontRegardless()
+    try await Task.sleep(for: .milliseconds(180))
+    let point = CGPoint(x: display.bounds.maxX - 100, y: display.bounds.maxY - 10)
+    XCTAssertEqual(
+      NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0), panel.windowNumber)
+  }
+
+  func testPinsAndDialogsStayAboveCaptureAndReturnToNormal() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let board = Clipboard(TestBoard())
+    let prefs = Preferences(defaults: defaults, clipboard: board, store: HistoryStore(url: nil))
+    let pins = PinBoard(clipboard: board)
+    let session = CaptureController(settings: prefs, pins: pins)
+    defer {
+      session.finish()
+      for window in pins.windows { window.close() }
+      prefs.history.stop()
+      defaults.removePersistentDomain(forName: suite)
+    }
+    let clip = try sampleClip()
+    try pins.pin(clip)
+    let first = try XCTUnwrap(pins.windows.first)
+    XCTAssertLessThan(first.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+    session.present([try testFrame()], purpose: .capture)
+    try pins.pin(clip)
+    let dialog = TextToolPanel(tools: TextTools(board))
+    defer { dialog.close() }
+    for pin in pins.windows {
+      XCTAssertGreaterThan(pin.level.rawValue, NSWindow.Level.pinKitCapture.rawValue)
+      XCTAssertGreaterThan(dialog.level.rawValue, pin.level.rawValue)
+    }
+    session.finish()
+    for pin in pins.windows {
+      XCTAssertLessThan(pin.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+    }
+    XCTAssertEqual(NSWindow.Level.pinKitDialog, .modalPanel)
+  }
+}

@@ -134,7 +134,7 @@ final class Clipboard {
 @MainActor
 func showError(_ error: Error, title: String) {
   let alert = NSAlert()
-  alert.window.level = .modalPanel
+  alert.window.level = .pinKitDialog
   alert.messageText = title
   alert.informativeText = error.localizedDescription
   alert.runModal()

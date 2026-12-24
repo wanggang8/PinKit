@@ -338,6 +338,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
           text, at: anchor, in: current.rect, scale: space.scale, ink: ink)
       else {
         let alert = NSAlert()
+        alert.window.level = .pinKitDialog
         alert.messageText = tr("选区放不下这些文字")
         alert.informativeText = tr("请缩短文字，或取消输入后扩大选区。")
         alert.runModal()

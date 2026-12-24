@@ -9,6 +9,13 @@ final class PinBoard {
   var targetScreen: () -> NSScreen? = {
     NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
   }
+  var capturing = false {
+    didSet {
+      for window in windows {
+        window.level = capturing ? .pinKitCaptureReference : .pinKitReference
+      }
+    }
+  }
   var hidden = false {
     didSet {
       guard hidden != oldValue else { return }
@@ -33,6 +40,7 @@ final class PinBoard {
       self?.windows.removeAll { $0 === window }
       self?.onReturn()
     }
+    if capturing { window.level = .pinKitCaptureReference }
     if hidden { hidden = false }
     windows.append(window)
     window.makeKeyAndOrderFront(nil)
@@ -70,7 +78,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     NotificationCenter.default.addObserver(
       self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
     delegate = self
-    level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+    level = .pinKitReference
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     isReleasedWhenClosed = false
     hidesOnDeactivate = false

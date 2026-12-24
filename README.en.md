@@ -65,7 +65,7 @@ Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder 
 2. Open the DMG, drag **拾屏** to Applications and eject the disk image. Launch PinKit from Applications and look for the viewfinder in the menu bar.
 3. At first capture, allow PinKit in System Settings → Privacy & Security → Screen & System Audio Recording (Screen Recording on some versions). Quit and reopen PinKit.
 
-> **Apple has not notarized these previews.** They use ad hoc signing and have no Developer ID signature. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway only if you trust the source. Stop if verification fails or macOS reports malware.
+> **Apple has not notarized these previews.** Preview builds have no Developer ID signature. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway only if you trust the source. Stop if verification fails or macOS reports malware.
 
 </details>
 
@@ -113,7 +113,9 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 
 **Why doesn’t my shortcut work?** Try the same command in the menu bar. If the shortcut shows “Inactive,” choose a different combination. If capture starts but requests permission, check Screen Recording.
 
-**Why did macOS request permission again after an update?** Preview updates can require a new grant. Save drafts and quit the previous version before replacing it in Applications. Grant permission, reopen PinKit and check that only one copy is running.
+**Why did macOS request permission again after an update?** Public builds 0.3.8 and 0.3.9 used ad hoc signing. macOS checks [code identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), so even a different build of the same version can require permission again. Moving to a persistent signing identity can also cause a one-time prompt.
+
+Save drafts, quit the old version, replace it in Applications and launch the new copy. Leave existing grants in place. If capture still fails after a restart despite the switch being on, make sure only one copy is running. Only if the grant remains stale, remove PinKit from the Screen Recording list, add the current copy and relaunch it.
 
 Preview testing is still limited for permission changes, the native save dialog and memory recovery after heavy OCR use.
 

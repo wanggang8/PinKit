@@ -169,7 +169,7 @@ final class TextToolPanel: NSPanel {
       self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
     refreshLanguage()
     isReleasedWhenClosed = false
-    level = .modalPanel
+    level = .pinKitDialog
     contentViewController = NSHostingController(
       rootView: TextToolView(tools: tools) { [weak self] in self?.close() })
     setContentSize(.init(width: 560, height: 360))
