@@ -7,6 +7,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      unpublished_tag:
+        description: 'Retry a failed, unpublished version tag from main (leave blank for a test build)'
+        type: string
+        required: false
       runner:
         description: macOS runner
         type: choice
@@ -20,10 +24,33 @@ jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 20
+    outputs:
+      release_tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check version and tagged source
+        id: version
+        env:
+          RETRY_TAG: ${{ inputs.unpublished_tag }}
+        run: |
+          set -euo pipefail
+          tag=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$RETRY_TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
+            tag="$RETRY_TAG"
+          fi
+          if [[ -n "$tag" ]]; then
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            ref="refs/tags/$tag"
+            git merge-base --is-ancestor "$ref" HEAD
+            git diff --exit-code "$ref" HEAD -- . ':!.github/workflows/build.yml' ':!scripts/package-release.sh' ':!CONTRIBUTING.md'
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Check docs and translations
         run: python3 Checks/check_docs.py
       - name: Test core features
@@ -31,15 +58,16 @@ jobs:
           xcodebuild -version
           scripts/test.sh core
       - name: Build and verify test DMG
-        if: github.event_name != 'push' || github.ref_type != 'tag'
+        if: steps.version.outputs.tag == ''
         run: scripts/package.sh
       - name: Sign and verify release DMG
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: steps.version.outputs.tag != ''
         env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
           PINKIT_RELEASE_P12: ${{ secrets.PINKIT_RELEASE_P12 }}
           PINKIT_RELEASE_PASSWORD: ${{ secrets.PINKIT_RELEASE_PASSWORD }}
           PINKIT_SIGNING_IDENTITY: ${{ vars.PINKIT_SIGNING_IDENTITY }}
-        run: scripts/package-release.sh "$GITHUB_REF_NAME"
+        run: scripts/package-release.sh "$RELEASE_TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request'
         with:
@@ -51,7 +79,7 @@ jobs:
           retention-days: 7
 
   preview:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: needs.build.outputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -63,13 +91,14 @@ jobs:
           name: PinKit-macOS
       - name: Publish verified preview
         env:
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha256sum --check *.dmg.sha256
-          gh release create "$GITHUB_REF_NAME" *.dmg *.dmg.sha256 \
+          gh release create "$RELEASE_TAG" *.dmg *.dmg.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "拾屏 · PinKit $GITHUB_REF_NAME Preview" --notes-file - <<'NOTES'
+            --title "拾屏 · PinKit $RELEASE_TAG Preview" --notes-file - <<'NOTES'
           **拾屏 · 极简 macOS 截图工具** · [中文说明](https://github.com/wanggang8/PinKit#readme)
 
           macOS 14+，支持 Apple 芯片与 Intel。下载下方 DMG，核对 SHA-256 后将「拾屏」拖到「应用程序」。从菜单栏启动，⇧⌘2 截图，⇧⌘1 打开历史。历史记录默认关闭。可从菜单栏「语言 / Language」即时切换中英文。

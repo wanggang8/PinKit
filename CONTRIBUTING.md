@@ -22,11 +22,11 @@ Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the
 
 ## 发布 · Releases
 
-`main`、拉取请求和手动运行都会测试并打包。只有推送与应用版本匹配的版本标签才会自动创建公开预览版。普通测试使用临时签名。发布标签必须使用固定证书，缺少证书时停止发布。不要提交密钥、历史数据库、个人截图、构建目录或安装包。
+`main`、拉取请求和手动运行都会测试并打包。推送与应用版本匹配的版本标签会创建公开预览版。手动运行默认只生成测试包。普通测试使用临时签名。发布标签必须使用固定证书，缺少证书时停止发布。不要提交密钥、历史数据库、个人截图、构建目录或安装包。
 
 For a local signed DMG, set `PINKIT_SIGNING_IDENTITY` to the SHA-1 fingerprint of an existing code-signing certificate in the login keychain, then run `scripts/package.sh vX.Y.Z`. Use `PINKIT_KEYCHAIN` for a different keychain path. Untagged builds without an identity are marked `-adhoc.dmg` and are intended for testing.
 
-For automated releases, keep one dedicated signing identity across versions. Configure the encrypted repository secrets `PINKIT_RELEASE_P12` (base64-encoded, password-protected PKCS#12) and `PINKIT_RELEASE_PASSWORD`, and the repository variable `PINKIT_SIGNING_IDENTITY` (certificate SHA-1 fingerprint). Protect tag creation and review workflow changes before release. Only a tag push uses the signing step. The hosted runner imports the identity into a temporary keychain and deletes it on exit. Self-signing provides continuity but does not confer Apple trust or notarization.
+For automated releases, keep one dedicated signing identity across versions. Configure the encrypted repository secrets `PINKIT_RELEASE_P12` (base64-encoded, password-protected PKCS#12) and `PINKIT_RELEASE_PASSWORD`, and the repository variable `PINKIT_SIGNING_IDENTITY` (certificate SHA-1 fingerprint). Protect tag creation and review workflow changes before release. Signing runs on a version tag push or an explicit retry from main. The hosted runner imports the identity into a temporary keychain and deletes it on exit. Self-signing provides continuity but does not confer Apple trust or notarization.
 
 1. Update both build configurations in the Xcode project. Increment the build number and set the marketing version to `X.Y.Z`.
 2. Run the full suite and verify the DMG locally. Check the main branch workflow before tagging the tested commit.
@@ -47,4 +47,4 @@ Update both READMEs and the unreleased changelog together for changes to feature
 
 Run `python3 Checks/check_docs.py` on macOS to verify local links, bilingual download and support links, and translation placeholders.
 
-Push and pull request builds use `macos-26-intel`. Use **Actions → Build and preview → Run workflow** to test on Apple silicon or Intel. Both runners build a universal DMG. A manual run never publishes a release.
+Push and pull request builds use `macos-26-intel`. Use **Actions → Build and preview → Run workflow** to test on Apple silicon or Intel. Both runners build a universal DMG. Leave the tag field blank for a test build. To recover a failed release after fixing only the workflow, keychain setup or this guide, run from main and enter the original unpublished tag. The workflow verifies the tagged source is unchanged and never moves the tag or replaces published assets.
