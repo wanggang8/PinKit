@@ -268,41 +268,44 @@ struct HistoryView: View {
           }.frame(width: 322)
           Divider()
           if let row = model.current {
-            VStack(alignment: .leading) {
+            VStack(spacing: 8) {
               if row.kind == .text {
                 HistoryTextPreview(row: row, model: model)
               } else {
-                Thumbnail(row: row, store: history.store, size: 620).frame(
-                  maxWidth: .infinity, maxHeight: .infinity)
+                Thumbnail(row: row, store: history.store, size: 620)
+                  .aspectRatio(CGSize(width: row.width, height: row.height), contentMode: .fit)
                 Text(tr(row.kind == .capture ? "截图 · %@" : "图片 · %@", tr("%@ 像素", row.dimensions)))
-                  .font(
-                    .caption
-                  ).foregroundStyle(Color.supportingText)
+                  .font(.caption).foregroundStyle(Color.supportingText).fixedSize(
+                    horizontal: false, vertical: true)
               }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).id(row.id)
           }
         }
       }
-      Divider()
-      HStack {
-        if let error = model.error ?? history.issue {
-          Text(error).foregroundStyle(Color.issueText)
-        } else if model.undoItem != nil {
-          Text(tr("已从历史移除"))
-          Button(tr("撤销")) { Task { await model.undo() } }
-        } else if !model.results.isEmpty {
-          Text(tr("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制")).foregroundStyle(Color.supportingText)
-        }
-        Spacer()
-        if !history.policy.enabled {
-          Text(tr("记录已关闭"))
-        } else if history.policy.paused {
-          Text(tr("已暂停"))
-        } else if history.restricted {
-          Text(tr("外部记录已暂停"))
-        }
-      }.font(.callout).frame(minHeight: 16)
-    }.padding(18).frame(width: 650, height: 460).ignoresSafeArea(.container, edges: .top)
+      if !model.results.isEmpty || model.undoItem != nil || model.error != nil
+        || history.issue != nil || history.restricted
+      {
+        Divider()
+        HStack {
+          if let error = model.error ?? history.issue {
+            Text(error).foregroundStyle(Color.issueText)
+          } else if model.undoItem != nil {
+            Text(tr("已从历史移除"))
+            Button(tr("撤销")) { Task { await model.undo() } }
+          } else if !model.results.isEmpty {
+            Text(tr("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制")).foregroundStyle(Color.supportingText)
+          }
+          Spacer()
+          if !history.policy.enabled {
+            Text(tr("记录已关闭"))
+          } else if history.policy.paused {
+            Text(tr("已暂停"))
+          } else if history.restricted {
+            Text(tr("外部记录已暂停"))
+          }
+        }.font(.callout).frame(minHeight: 16)
+      }
+    }.padding(18).frame(width: 650, height: 460)
       .background(Color(nsColor: .windowBackgroundColor))
       .onAppear { search = true }
       .task { await model.load() }
@@ -392,9 +395,10 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     level = .modalPanel
     delegate = self
     model.dismiss = { [weak self] in self?.close() }
-    contentViewController = NSHostingController(
-      rootView: HistoryView(model: model, history: history))
-    setContentSize(NSSize(width: 650, height: 460))
+    let host = NSHostingController(rootView: HistoryView(model: model, history: history))
+    host.safeAreaRegions = []
+    contentViewController = host
+    setFrame(NSRect(origin: .zero, size: host.view.fittingSize), display: false)
     center()
   }
   @objc private func refreshLanguage() { title = tr("截图与剪贴板历史") }

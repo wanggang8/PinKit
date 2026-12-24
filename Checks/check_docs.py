@@ -9,7 +9,9 @@ root = Path(__file__).resolve().parents[1]
 errors = []
 external = {}
 for doc in root.glob("*.md"):
-    links = re.findall(r"\]\(([^)]+)\)", doc.read_text())
+    content = doc.read_text()
+    links = re.findall(r"\]\(([^)]+)\)", content)
+    links += re.findall(r'(?:src|href)="([^"]+)"', content)
     external[doc.name] = {link for link in links if link.startswith("https://github.com/")}
     for link in links:
         if "://" not in link and not (doc.parent / link.split("#")[0]).exists():

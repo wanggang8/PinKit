@@ -190,7 +190,24 @@ final class TextToolPanel: NSPanel {
   private(set) var panel: NSPanel?
   private var timeout: Task<Void, Never>?
 
-  func show(_ text: String, avoiding toolbar: NSView? = nil, open: (() -> Void)? = nil) {
+  static func frame(near controls: CGRect, selection: CGRect?, visible: CGRect, fallback: CGRect)
+    -> CGRect
+  {
+    let safe = visible.insetBy(dx: 8, dy: 8)
+    let x = max(safe.minX, min(controls.midX - fallback.width / 2, safe.maxX - fallback.width))
+    let below = CGRect(
+      x: x, y: controls.minY - fallback.height - 8, width: fallback.width, height: fallback.height)
+    let above = CGRect(x: x, y: controls.maxY + 8, width: fallback.width, height: fallback.height)
+    let bottom = CGRect(
+      x: fallback.minX, y: visible.minY + 18, width: fallback.width, height: fallback.height)
+    let candidates = [below, above, fallback, bottom].filter {
+      safe.contains($0) && !$0.intersects(controls)
+    }
+    return candidates.first { !(selection?.intersects($0) ?? false) } ?? candidates.first
+      ?? fallback
+  }
+
+  func show(_ text: String, near canvas: CaptureView? = nil, open: (() -> Void)? = nil) {
     dismiss()
     let content = NSHostingView(
       rootView: HStack(spacing: 12) {
@@ -210,7 +227,7 @@ final class TextToolPanel: NSPanel {
       ).frame(maxWidth: 420)
         .floatingControls(radius: 20).padding(6))
     guard
-      let screen = toolbar?.window?.screen ?? NSScreen.screens.first(where: {
+      let screen = canvas?.window?.screen ?? NSScreen.screens.first(where: {
         $0.frame.contains(NSEvent.mouseLocation)
       })
         ?? NSScreen.main
@@ -219,11 +236,13 @@ final class TextToolPanel: NSPanel {
     var frame = NSRect(
       x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.maxY - size.height - 18,
       width: size.width, height: size.height)
-    if let toolbar, let window = toolbar.window, window.isVisible {
-      toolbar.superview?.layoutSubtreeIfNeeded()
-      let controls = window.convertToScreen(toolbar.convert(toolbar.bounds, to: nil))
-      if !toolbar.isHidden && controls.insetBy(dx: -8, dy: -8).intersects(frame) {
-        frame.origin.y = screen.visibleFrame.minY + 18
+    if let canvas, let window = canvas.window, window.isVisible {
+      canvas.layoutSubtreeIfNeeded()
+      if !canvas.toolbar.isHidden {
+        let controls = window.convertToScreen(canvas.convert(canvas.toolbar.frame, to: nil))
+        frame = Self.frame(
+          near: controls, selection: canvas.selectionInScreen, visible: screen.visibleFrame,
+          fallback: frame)
       }
     }
     let p = NSPanel(

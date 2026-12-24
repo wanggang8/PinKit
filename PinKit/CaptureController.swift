@@ -210,22 +210,22 @@ final class CaptureController {
         try Task.checkCancellation()
         endRecognition()
         guard pins.clipboard.board.changeCount == change else {
-          notice.show(tr("剪贴板已更新，未复制识字结果。"), avoiding: view.toolbar)
+          notice.show(tr("剪贴板已更新，未复制识字结果。"), near: view)
           return
         }
         onResult(text)
         do {
           try pins.clipboard.copy(.text(text), record: revision == settings.history.revision)
         } catch {
-          notice.show(error.localizedDescription, avoiding: view.toolbar, open: editResult)
+          notice.show(error.localizedDescription, near: view, open: editResult)
           return
         }
         if closeOnSuccess { finish() }
-        notice.show(tr("文字已复制"), avoiding: view.toolbar, open: editResult)
+        notice.show(tr("文字已复制"), near: view, open: editResult)
       } catch {
         guard recognition != nil && !Task.isCancelled else { return }
         endRecognition()
-        notice.show(error.localizedDescription, avoiding: view.toolbar)
+        notice.show(error.localizedDescription, near: view)
       }
     }
   }

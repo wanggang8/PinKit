@@ -199,3 +199,27 @@ extension GlassTests {
     XCTAssertEqual(names.count, Ink.allCases.count)
   }
 }
+
+extension GlassTests {
+  func testRecognitionNoticeStaysNearToolbarAndOutsideSelection() {
+    let screen = CGRect(x: -1600, y: 90, width: 1600, height: 930)
+    let fallback = CGRect(x: -900, y: 950, width: 200, height: 52)
+    let selection = CGRect(x: -1300, y: 330, width: 800, height: 388)
+    for controls in [
+      CGRect(x: -1160, y: 270, width: 660, height: 46),
+      CGRect(x: -1160, y: 732, width: 660, height: 46),
+    ] {
+      let notice = Notice.frame(
+        near: controls, selection: selection, visible: screen, fallback: fallback)
+      XCTAssertTrue(screen.contains(notice))
+      XCTAssertFalse(controls.intersects(notice))
+      XCTAssertFalse(selection.intersects(notice))
+      XCTAssertEqual(notice.midX, controls.midX)
+      XCTAssertEqual(min(abs(controls.minY - notice.maxY), abs(notice.minY - controls.maxY)), 8)
+    }
+    let top = CGRect(x: -1120, y: 948, width: 660, height: 54)
+    let notice = Notice.frame(near: top, selection: screen, visible: screen, fallback: fallback)
+    XCTAssertTrue(screen.contains(notice))
+    XCTAssertFalse(top.intersects(notice))
+  }
+}

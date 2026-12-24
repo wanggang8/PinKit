@@ -171,6 +171,7 @@ final class GlassRenderingTests: XCTestCase {
     await list.model.load()
     list.appearance = NSAppearance(named: .darkAqua)
     let darkList = try await attach(list, "History-Dark")
+    XCTAssertEqual(list.frame.size, NSSize(width: 650, height: 460))
     try checkHint(darkList, x: 14...306, y: 422...443, name: "History-Dark")
     list.model.query = "截图"
     let selected = list.model.selected
@@ -194,6 +195,7 @@ final class GlassRenderingTests: XCTestCase {
     settings.historyVisible = true
     prefs.appearance = NSAppearance(named: .darkAqua)
     try await attach(prefs, "Privacy-Dark")
+    XCTAssertEqual(prefs.contentView?.frame.height, 420)
     prefs.appearance = NSAppearance(named: .aqua)
     settings.history.policy.copies = true
     settings.history.policy.external = true
@@ -264,7 +266,7 @@ extension GlassRenderingTests {
       }
     }
     let initial = try await capture("Idle")
-    try click(365)
+    try click(window.frame.height - 177)
     let recording = try await capture("Recording")
     XCTAssertEqual(settings.recording, .capture)
     XCTAssertEqual(recording, initial)
@@ -277,7 +279,7 @@ extension GlassRenderingTests {
     let bound = try await capture("Bound")
     XCTAssertEqual(settings.bindings[.capture], key)
     XCTAssertEqual(bound, initial)
-    try click(332)
+    try click(window.frame.height - 210)
     try await Task.sleep(for: .milliseconds(150))
     XCTAssertEqual(settings.recording, .pin)
     settings.update(key, for: .pin)

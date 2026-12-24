@@ -128,8 +128,10 @@ struct SettingsView: View {
       } else {
         general
       }
-    }.padding(.top, 18).frame(width: 484, height: 510, alignment: .top)
-      .background(Color(nsColor: .windowBackgroundColor))
+    }.padding(.top, 18).frame(
+      width: 484, height: settings.historyVisible ? 420 : 486, alignment: .top
+    )
+    .background(Color(nsColor: .windowBackgroundColor))
   }
   private var general: some View {
     VStack(alignment: .leading, spacing: 14) {

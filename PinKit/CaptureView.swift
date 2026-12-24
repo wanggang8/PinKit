@@ -42,6 +42,10 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   private var preview: Selection?
   private var draft: Annotation?
   private var selection: Selection? { gesture == nil ? editor.selection : preview }
+  var selectionInScreen: CGRect? {
+    guard let window, let selection else { return nil }
+    return window.convertToScreen(convert(space.viewRect(selection.rect), to: nil))
+  }
   private var imageSize: CGSize {
     CGSize(width: frameImage.image.width, height: frameImage.image.height)
   }

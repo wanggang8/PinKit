@@ -111,7 +111,7 @@ import XCTest
       defer { window.close() }
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(180))
-      try click(window, at: CGPoint(x: 385, y: 365))
+      try click(window, at: CGPoint(x: 385, y: window.frame.height - 177))
       try await Task.sleep(for: .milliseconds(100))
       XCTAssertEqual(prefs.recording, .capture)
       for target in [Command.pin, .capture] {
