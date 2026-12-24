@@ -231,3 +231,34 @@ extension NavigationTests {
     }
   }
 }
+
+extension NavigationTests {
+  func testLanguageMenuUpdatesOpenWindowsWithoutRebindingKeys() async throws {
+    try await withApp { app, prefs, board in
+      defer { LanguageSettings.shared.apply(.system, preferred: ["zh"]) }
+      let menu = try XCTUnwrap(app.status.menu)
+      let languages = try XCTUnwrap(menu.item(withTitle: "语言 / Language")?.submenu)
+      let shortcut = prefs.shortcut.active(.capture)
+      let history = prefs.history.policy
+      let window = SettingsWindow(prefs)
+      defer { window.close() }
+      window.makeKeyAndOrderFront(nil)
+      for (choice, title, settings) in [
+        (AppLanguage.english, "Capture Area", "PinKit Settings"), (.chinese, "区域截图", "拾屏设置"),
+      ] {
+        let index = try XCTUnwrap(
+          languages.items.firstIndex { $0.representedObject as? AppLanguage == choice })
+        languages.performActionForItem(at: index)
+        XCTAssertEqual(languages.items[index].state, .on)
+        XCTAssertEqual(languages.items.filter { $0.state == .on }.count, 1)
+        XCTAssertEqual(window.title, settings)
+        XCTAssertTrue(menu.items.contains { $0.title.hasPrefix(title) })
+        XCTAssertEqual(shortcut, prefs.shortcut.active(.capture))
+        XCTAssertEqual(history, prefs.history.policy)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(board.reads, 0)
+        XCTAssertEqual(board.writes, 0)
+      }
+    }
+  }
+}

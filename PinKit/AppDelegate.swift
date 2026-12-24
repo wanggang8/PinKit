@@ -4,28 +4,35 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private(set) var status: NSStatusItem!
   private let permissionItem = NSMenuItem(
-    title: "打开录屏权限设置…", action: #selector(openScreenPrivacy), keyEquivalent: "")
+    title: "", action: #selector(openScreenPrivacy), keyEquivalent: "")
   private let permissionHint = NSMenuItem(
-    title: "允许录屏后，请退出并重新打开拾屏", action: nil, keyEquivalent: "")
+    title: "", action: nil, keyEquivalent: "")
   private let permissionSeparator = NSMenuItem.separator()
   private var settings: Preferences!
+  private let languageMenu = NSMenu()
+  private let preferences = NSMenuItem(
+    title: "", action: #selector(openSettings), keyEquivalent: ",")
+  private let quit = NSMenuItem(
+    title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   private var preferencesWindow: SettingsWindow?
   private var commands: [Command: NSMenuItem] = [:]
   private var tools: TextTools!
   private var toolPanel: TextToolPanel?
   private let resultItem = NSMenuItem(
-    title: "上次识字结果…", action: #selector(editResult), keyEquivalent: "")
+    title: "", action: #selector(editResult), keyEquivalent: "")
   private var historyWindow: HistoryWindow?
   private var pins: PinBoard!
-  private let resumeItem = NSMenuItem(title: "继续编辑截图", action: #selector(resume), keyEquivalent: "")
+  private let resumeItem = NSMenuItem(
+    title: "", action: #selector(resume), keyEquivalent: "")
   private let visibilityItem = NSMenuItem(
-    title: "隐藏工具栏", action: #selector(toggleTools), keyEquivalent: "")
+    title: "", action: #selector(toggleTools), keyEquivalent: "")
   private(set) var session: CaptureController!
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     guard !ProcessInfo.processInfo.environment.keys.contains("XCTestConfigurationFilePath") else {
       return
     }
+    LanguageSettings.shared.load(from: .standard)
     configure(preferences: Preferences())
     if let message = settings.message {
       session.notice.show(message)
@@ -84,31 +91,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     resultItem.isHidden = true
     menu.addItem(resultItem)
     menu.addItem(.separator())
-    let preferences = menu.addItem(
-      withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+    let language = menu.addItem(withTitle: "语言 / Language", action: nil, keyEquivalent: "")
+    language.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+    language.submenu = languageMenu
+    for choice in AppLanguage.allCases {
+      let item = languageMenu.addItem(
+        withTitle: choice.label, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+      item.representedObject = choice
+      item.target = self
+    }
     preferences.target = self
     preferences.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-    menu.addItem(
-      withTitle: "退出拾屏", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    menu.addItem(preferences)
+    menu.addItem(quit)
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    status.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "拾屏")
-    status.button?.toolTip = "拾屏"
+    status.button?.image = NSImage(
+      systemSymbolName: "viewfinder", accessibilityDescription: tr("拾屏"))
     status.menu = menu
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
+    refreshLanguage()
     settings.shortcut.onPress = { [weak self] command in
       guard let self, settings.recording == nil else { return }
       run(command)
     }
   }
 
+  @objc private func selectLanguage(_ sender: NSMenuItem) {
+    guard let choice = sender.representedObject as? AppLanguage else { return }
+    settings.selectLanguage(choice)
+  }
+
+  @objc private func refreshLanguage() {
+    guard let menu = status?.menu else { return }
+    session.notice.dismiss()
+    preferences.title = tr("设置…")
+    quit.title = tr("退出拾屏")
+    resumeItem.title = tr("继续编辑截图")
+    resultItem.title = tr("上次识字结果…")
+    permissionItem.title = tr("打开录屏权限设置…")
+    permissionHint.title = tr("允许录屏后，请退出并重新打开拾屏")
+    status.button?.image?.accessibilityDescription = tr("拾屏")
+    showPermissionHelp(!permissionItem.isHidden)
+    for item in languageMenu.items {
+      guard let choice = item.representedObject as? AppLanguage else { continue }
+      item.title = choice.label
+      item.state = choice == LanguageSettings.shared.selection ? .on : .off
+    }
+    menuNeedsUpdate(menu)
+  }
+
   private func showPermissionHelp(_ needed: Bool) {
-    guard permissionItem.isHidden == needed else { return }
     for item in [permissionItem, permissionHint, permissionSeparator] {
       item.isHidden = !needed
     }
     status.length = needed ? NSStatusItem.variableLength : NSStatusItem.squareLength
     status.button?.imagePosition = needed ? .imageLeading : .imageOnly
-    status.button?.title = needed ? "录屏权限" : ""
-    status.button?.toolTip = needed ? CaptureError.permission.localizedDescription : "拾屏"
+    status.button?.title = needed ? tr("录屏权限") : ""
+    status.button?.toolTip = needed ? CaptureError.permission.localizedDescription : tr("拾屏")
   }
 
   @objc private func openScreenPrivacy() {
@@ -117,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
       NSWorkspace.shared.open(url)
     else {
-      session.notice.show("请在系统设置的「隐私与安全性」中打开录屏权限。")
+      session.notice.show(tr("请在系统设置的「隐私与安全性」中打开录屏权限。"))
       return
     }
   }
@@ -125,10 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     visibilityItem.isHidden = session?.activeCanvas == nil
     resumeItem.isHidden = visibilityItem.isHidden || pins.windows.isEmpty
-    visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? "显示工具栏" : "隐藏工具栏"
+    visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? tr("显示工具栏") : tr("隐藏工具栏")
     resultItem.isHidden = tools.result.isEmpty
     for (action, item) in commands {
-      let title = action == .ocr ? (session.activeCanvas == nil ? "框选识字" : "识别选区文字") : action.name
+      let title =
+        action == .ocr ? (session.activeCanvas == nil ? tr("框选识字") : tr("识别选区文字")) : action.name
+      item.image?.accessibilityDescription = title
       item.title = title + (settings.shortcut.active(action).map { "    " + $0.label } ?? "")
     }
   }
@@ -178,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyWindow?.close()
     toolPanel?.close()
     tools.editingJSON = json
-    tools.message = nil
+    tools.failure = nil
     let panel = TextToolPanel(tools: tools)
     toolPanel = panel
     NSApp.activate(ignoringOtherApps: true)
@@ -213,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    NotificationCenter.default.removeObserver(self, name: LanguageSettings.changed, object: nil)
     settings?.history.stop()
     settings?.shortcut.stop()
     if let status { NSStatusBar.system.removeStatusItem(status) }

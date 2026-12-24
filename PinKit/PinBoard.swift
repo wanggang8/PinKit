@@ -48,6 +48,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   private let clipboard: Clipboard
   private let picture = PinPicture()
   private let controls = NSStackView()
+  private var labels: [(NSControl, String)] = []
+  private let dimensions: String
   private(set) lazy var controlSurface = ToolbarSurface(controls: controls, radius: 19)
   var imageOpacity: CGFloat { picture.alphaValue }
   private let percent = NSButton()
@@ -59,12 +61,14 @@ final class PinWindow: NSPanel, NSWindowDelegate {
 
   init(clip: Clip, screen: NSScreen, offset: Int, clipboard: Clipboard) throws {
     let image = try clip.image()
+    dimensions = "\(image.width) × \(image.height)"
     self.clip = clip
     self.clipboard = clipboard
     super.init(
       contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
-    title = "贴图 · \(image.width) × \(image.height)"
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
     delegate = self
     level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -84,7 +88,6 @@ final class PinWindow: NSPanel, NSWindowDelegate {
       y: area.midY - original.height / 2 - CGFloat(offset * 24))
     picture.image = NSImage(cgImage: image, size: original)
     picture.imageScaling = .scaleAxesIndependently
-    picture.setAccessibilityLabel(title)
     picture.wantsLayer = true
     picture.layer?.borderWidth = 1
     picture.layer?.borderColor = NSColor.white.withAlphaComponent(0.75).cgColor
@@ -112,8 +115,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
         image: NSImage(systemSymbolName: icon, accessibilityDescription: name)!, target: self,
         action: action)
       b.isBordered = false
-      b.toolTip = name
-      b.setAccessibilityLabel(name)
+      labels.append((b, name))
       b.contentTintColor = NSColor(name: nil) { $0.darkControls ? .white : .black }
       b.heightAnchor.constraint(equalToConstant: 26).isActive = true
       b.widthAnchor.constraint(equalToConstant: 25).isActive = true
@@ -122,8 +124,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     controls.addArrangedSubview(button("minus", "缩小", #selector(smaller)))
     percent.title = "100%"
     percent.isBordered = false
-    percent.toolTip = "恢复原始大小"
-    percent.setAccessibilityLabel("恢复原始大小")
+    labels.append((percent, "恢复原始大小"))
     percent.target = self
     percent.action = #selector(restore)
     percent.widthAnchor.constraint(equalToConstant: 44).isActive = true
@@ -134,8 +135,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     opacity.doubleValue = 1
     opacity.target = self
     opacity.action = #selector(changeOpacity)
-    opacity.toolTip = "透明度"
-    opacity.setAccessibilityLabel("透明度")
+    labels.append((opacity, "透明度"))
     opacity.widthAnchor.constraint(equalToConstant: 66).isActive = true
     controls.addArrangedSubview(opacity)
     controls.addArrangedSubview(button("doc.on.doc", "复制 ⌘C", #selector(copyPin)))
@@ -144,6 +144,18 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     contentView?.addSubview(controlSurface)
     controlSurface.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
     picture.onHover = { [weak self] visible in self?.showControls(visible) }
+    refreshLanguage()
+    showControls(false)
+  }
+
+  @objc private func refreshLanguage() {
+    title = tr("贴图 · %@", dimensions)
+    picture.setAccessibilityLabel(title)
+    for (control, key) in labels {
+      control.toolTip = tr(key)
+      control.setAccessibilityLabel(control.toolTip)
+      (control as? NSButton)?.image?.accessibilityDescription = control.toolTip
+    }
     let menu = NSMenu()
     for (name, action) in [
       ("复制", #selector(copyPin)), ("保存 PNG…", #selector(savePin)), ("恢复原始大小", #selector(restore)),
@@ -151,10 +163,9 @@ final class PinWindow: NSPanel, NSWindowDelegate {
       ("增加透明度", #selector(fade)), ("降低透明度", #selector(brighten)),
       ("关闭贴图", #selector(closePin)),
     ] {
-      menu.addItem(withTitle: name, action: action, keyEquivalent: "").target = self
+      menu.addItem(withTitle: tr(name), action: action, keyEquivalent: "").target = self
     }
     picture.menu = menu
-    showControls(false)
   }
 
   func showControls(_ visible: Bool) {
@@ -215,11 +226,13 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   @objc private func brighten() { adjustOpacity(0.1) }
   @objc private func closePin() { close() }
   @objc func copyPin() {
-    do { try clipboard.copy(clip) } catch { showError(error, title: "未能复制贴图") }
+    do { try clipboard.copy(clip) } catch { showError(error, title: tr("未能复制贴图")) }
   }
   @objc private func savePin() {
     Task {
-      do { _ = try await ImageOutput.save(clip.data) } catch { showError(error, title: "未能保存贴图") }
+      do { _ = try await ImageOutput.save(clip.data) } catch {
+        showError(error, title: tr("未能保存贴图"))
+      }
     }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

@@ -33,14 +33,17 @@ struct HistoryPolicy: Codable, Equatable {
   var onClear: () -> Void = {}
   var onFailure: (String) -> Void = { _ in }
   var hasPendingWrites: Bool { !pending.isEmpty }
-  @Published var issue: String? { didSet { if let issue, issue != oldValue { onFailure(issue) } } }
+  @Published private var problem: (() -> String)? {
+    didSet { if let issue, issue != oldValue?() { onFailure(issue) } }
+  }
+  var issue: String? { problem?() }
   @Published var restricted = false
   @Published var policy: HistoryPolicy {
     didSet {
       guard policy != oldValue else { return }
       cancelWrites()
       do { defaults.set(try JSONEncoder().encode(policy), forKey: "historyPolicy") } catch {
-        issue = error.localizedDescription
+        problem = { error.localizedDescription }
       }
       configureObservation()
     }
@@ -53,7 +56,7 @@ struct HistoryPolicy: Codable, Equatable {
     if let data = defaults.data(forKey: "historyPolicy") {
       do { policy = try JSONDecoder().decode(HistoryPolicy.self, from: data) } catch {
         policy = HistoryPolicy()
-        issue = "历史偏好无法读取，记录已关闭。"
+        problem = { tr("历史偏好无法读取，记录已关闭。") }
       }
     } else {
       policy = HistoryPolicy()
@@ -130,7 +133,7 @@ struct HistoryPolicy: Codable, Equatable {
         return
       }
       if let item { record(item) }
-    } catch { issue = error.localizedDescription }
+    } catch { problem = { error.localizedDescription } }
   }
 
   func record(_ clip: Clip) {
@@ -144,10 +147,10 @@ struct HistoryPolicy: Codable, Equatable {
       guard !Task.isCancelled else { return }
       do {
         try await store.record(clip, allowCaptures: captures)
-        issue = nil
+        problem = nil
       } catch is CancellationError {
         return
-      } catch { issue = "未保存到历史。" + error.localizedDescription }
+      } catch { problem = { tr("未保存到历史。%@", error.localizedDescription) } }
     }
     pending[id] = task
     lastWrite = task
@@ -165,8 +168,8 @@ struct HistoryPolicy: Codable, Equatable {
     onClear()
     do {
       try await store.clear()
-      issue = nil
-    } catch { issue = error.localizedDescription }
+      problem = nil
+    } catch { problem = { error.localizedDescription } }
   }
 
   func stop() {

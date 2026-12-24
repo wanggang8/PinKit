@@ -28,3 +28,19 @@ Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the
 2. Run the full suite and verify the DMG locally. Check the main branch workflow before tagging the tested commit.
 3. Push a tag named `vX.Y.Z`. The workflow checks the tag against the built app version. Only the release job has write access. It verifies the checksum and publishes a GitHub pre-release with the DMG and its SHA-256 file.
 4. Verify both downloaded assets and the marked pre-release. Never replace an existing published version. Ship corrections under a new version.
+
+## 界面翻译 · Localization
+
+中文界面文字也是翻译键。添加文案时使用 `tr("中文")`，在 [Localizable.strings](PinKit/en.lproj/Localizable.strings) 补上英文，保持格式占位符的数量、类型和顺序。只翻译界面，不要把用户复制的内容、标注或草稿当成翻译键。检查已打开的窗口能否在切换后立即刷新，并验证焦点、选区和复制内容。
+
+Use the Chinese UI string as the key for `tr()`. Add the English translation in [Localizable.strings](PinKit/en.lproj/Localizable.strings). Preserve the order and type of format placeholders. Never look up clipboard contents, annotations or drafts as translation keys. Switch languages with windows open and check focus, selection and clipboard contents.
+
+## 文档维护 · Documentation
+
+更改功能、快捷键、系统要求或权限时，同步更新[中文说明](README.md)、[英文说明](README.en.md)和[未发布记录](CHANGELOG.md)。界面变化后用测试窗口的模拟数据更新截图。发布时核对下载页和两种语言的说明，发布成功后再把未发布记录改为对应版本链接。
+
+Update both READMEs and the unreleased changelog together for changes to features, shortcuts, requirements or permissions. Refresh screenshots with synthetic test data. The language switch test exports `LanguageChinese` and `LanguageEnglish` attachments in the Xcode test report. Review them for private content before updating the images in `docs/`. Link the changelog entry to the release only after verifying the published download.
+
+Run `python3 Checks/check_docs.py` on macOS to verify local links, bilingual download and support links, and translation placeholders.
+
+Push and pull request builds use `macos-26-intel`. Use **Actions → Build and preview → Run workflow** to test on Apple silicon or Intel. Both runners build a universal DMG. A manual run never publishes a release.

@@ -12,9 +12,14 @@ final class Preferences: ObservableObject {
   }
   @Published var historyVisible = false
   @Published var recording: Command? {
-    didSet { if recording != oldValue { message = nil } }
+    didSet { if recording != oldValue { problems = [] } }
   }
-  @Published var message: String?
+  @Published private var problems: [() -> String] = []
+  var message: String? { problems.isEmpty ? nil : problems.map { $0() }.joined(separator: "\n") }
+  func selectLanguage(_ language: AppLanguage) {
+    recording = nil
+    LanguageSettings.shared.select(language, in: defaults)
+  }
 
   init(
     defaults: UserDefaults = .standard, clipboard: Clipboard = Clipboard(),
@@ -36,7 +41,7 @@ final class Preferences: ObservableObject {
         } else if !defaults.bool(forKey: command.preferenceKey + "Disabled") {
           bindings[command] = try command.defaultShortcut
         }
-      } catch { message = command.name + "快捷键未生效。" + error.localizedDescription }
+      } catch { problems.append { tr("%@快捷键未生效。%@", command.name, error.localizedDescription) } }
     }
   }
 
@@ -46,14 +51,14 @@ final class Preferences: ObservableObject {
     let ordered =
       Command.allCases.filter { custom.contains($0) }
       + Command.allCases.filter { !custom.contains($0) }
-    var conflicts: [String] = []
+    var conflicts: [() -> String] = []
     for command in ordered {
       guard let key = bindings[command] else { continue }
       do { try shortcut.set(key, for: command) } catch {
-        conflicts.append(command.name + "快捷键未生效。" + error.localizedDescription)
+        conflicts.append { tr("%@快捷键未生效。%@", command.name, error.localizedDescription) }
       }
     }
-    if !conflicts.isEmpty { message = conflicts.joined(separator: "\n") }
+    if !conflicts.isEmpty { problems = conflicts }
   }
 
   func update(_ value: Shortcut?, for command: Command) {
@@ -63,9 +68,9 @@ final class Preferences: ObservableObject {
       defaults.set(data, forKey: command.preferenceKey)
       defaults.set(value == nil, forKey: command.preferenceKey + "Disabled")
       bindings[command] = value
-      message = nil
+      problems = []
       recording = nil
-    } catch { message = command.name + "：" + error.localizedDescription }
+    } catch { problems = [{ tr("%@：%@", command.name, error.localizedDescription) }] }
   }
 
   func toggleRecording(_ command: Command) {
@@ -73,13 +78,14 @@ final class Preferences: ObservableObject {
   }
 
   func restoreDefaults() {
+    selectLanguage(.system)
     quick = false
     history.policy = HistoryPolicy()
     recording = nil
-    message = nil
+    problems = []
     for command in Command.allCases {
       do { try shortcut.set(nil, for: command) } catch {
-        message = command.name + "：" + error.localizedDescription
+        problems = [{ tr("%@：%@", command.name, error.localizedDescription) }]
         return
       }
       bindings[command] = nil
@@ -100,34 +106,50 @@ final class Preferences: ObservableObject {
         let key = event.characters(byApplyingModifiers: []) ?? ""
         let shortcut = try Shortcut(code: event.keyCode, flags: event.modifierFlags, key: key)
         update(shortcut, for: command)
-      } catch { message = error.localizedDescription }
+      } catch { problems = [{ error.localizedDescription }] }
     }
   }
 }
 
 struct SettingsView: View {
+  @ObservedObject private var language = LanguageSettings.shared
   @ObservedObject var settings: Preferences
   let close: () -> Void
 
   var body: some View {
     VStack(spacing: 8) {
-      Picker("设置分类", selection: $settings.historyVisible) {
-        Text("通用与快捷键").tag(false)
-        Text("历史与隐私").tag(true)
-      }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 290)
+      Picker(tr("设置分类"), selection: $settings.historyVisible) {
+        Text(tr("通用与快捷键")).tag(false)
+        Text(tr("历史与隐私")).tag(true)
+      }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 306)
         .onChange(of: settings.historyVisible) { _, _ in settings.recording = nil }
       if settings.historyVisible {
         HistorySettings(history: settings.history, close: close)
       } else {
         general
       }
-    }.padding(.top, 18).frame(width: 484, height: 464, alignment: .top)
+    }.padding(.top, 18).frame(width: 484, height: 510, alignment: .top)
       .background(Color(nsColor: .windowBackgroundColor))
   }
   private var general: some View {
     VStack(alignment: .leading, spacing: 14) {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
+          HStack {
+            Label(tr("语言"), systemImage: "globe")
+            Spacer()
+            Picker(
+              tr("语言"),
+              selection: Binding(get: { language.selection }) { choice in
+                // AppKit refreshes window titles when this picker changes. Finish the current SwiftUI update first.
+                Task { @MainActor in settings.selectLanguage(choice) }
+              }
+            ) {
+              Text(verbatim: AppLanguage.system.label).tag(AppLanguage.system)
+              Text(verbatim: AppLanguage.chinese.label).tag(AppLanguage.chinese)
+              Text(verbatim: AppLanguage.english.label).tag(AppLanguage.english)
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+          }.padding(.horizontal, 12).frame(height: 32)
           VStack(spacing: 3) {
             ForEach(Command.allCases, id: \.self) { command in
               HStack {
@@ -135,29 +157,29 @@ struct SettingsView: View {
                 Spacer()
                 let value = settings.bindings[command]
                 if value != nil && settings.shortcut.active(command) == nil {
-                  Text("未生效").foregroundStyle(Color.issueText)
+                  Text(tr("未生效")).foregroundStyle(Color.issueText)
                 }
                 if value == nil, settings.recording == nil,
                   let suggested = try? command.defaultShortcut
                 {
-                  Button("使用 " + suggested.label) { settings.update(suggested, for: command) }
+                  Button(tr("使用 %@", suggested.label)) { settings.update(suggested, for: command) }
                 }
-                let title = settings.recording == command ? "按下组合键" : value?.label ?? "未设置"
+                let title = settings.recording == command ? tr("按下组合键") : value?.label ?? tr("未设置")
                 Button {
                   settings.toggleRecording(command)
                 } label: {
-                  Text(title).lineLimit(1).frame(width: 82)
+                  Text(title).lineLimit(1).frame(width: 94)
                 }
                 .focusable()
                 .onKeyPress(.space, phases: .down) { _ in
                   Task { @MainActor in settings.toggleRecording(command) }
                   return .handled
                 }
-                .accessibilityLabel(command.name + "快捷键，" + title)
+                .accessibilityLabel(tr("%@快捷键，%@", command.name, title))
                 Button {
                   settings.update(nil, for: command)
                 } label: {
-                  Image(systemName: "xmark.circle").accessibilityLabel("清除" + command.name + "快捷键")
+                  Image(systemName: "xmark.circle").accessibilityLabel(tr("清除%@快捷键", command.name))
                 }.buttonStyle(.plain).disabled(value == nil)
               }.padding(.vertical, 3)
             }
@@ -169,17 +191,17 @@ struct SettingsView: View {
           }
           Text(
             settings.recording != nil
-              ? "按新的组合键，Esc 取消，删除键清除。"
-              : "点按键位可修改。打开历史不会自动开启记录。"
+              ? tr("按新的组合键，Esc 取消，删除键清除。")
+              : tr("点按键位可修改。打开历史不会自动开启记录。")
           )
           .font(.callout).foregroundStyle(Color.supportingText)
-          Toggle("框选后松手即复制", isOn: $settings.quick)
+          Toggle(tr("框选后松手即复制"), isOn: $settings.quick)
         }.padding(.horizontal, 3)
       }
       HStack {
-        Button("恢复默认", action: settings.restoreDefaults)
+        Button(tr("恢复默认"), action: settings.restoreDefaults)
         Spacer()
-        Button("完成", action: close).keyboardShortcut(.defaultAction).primaryAction()
+        Button(tr("完成"), action: close).keyboardShortcut(.defaultAction).primaryAction()
       }
     }.padding(18).frame(width: 480)
   }
@@ -192,13 +214,17 @@ final class SettingsWindow: NSWindow {
     super.init(
       contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
     isReleasedWhenClosed = false
-    title = "拾屏设置"
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
+    refreshLanguage()
     let host = NSHostingController(
       rootView: SettingsView(settings: settings) { [weak self] in self?.close() })
     contentViewController = host
     setContentSize(host.view.fittingSize)
     center()
   }
+
+  @objc private func refreshLanguage() { title = tr("拾屏设置") }
 
   override func sendEvent(_ event: NSEvent) {
     if settings.recording != nil && event.type == .keyDown {

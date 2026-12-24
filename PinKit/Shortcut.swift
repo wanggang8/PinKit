@@ -18,12 +18,12 @@ enum Command: String, CaseIterable {
 
   var name: String {
     switch self {
-    case .capture: "区域截图"
-    case .pin: "贴图"
-    case .history: "历史"
-    case .ocr: "识别文字"
-    case .color: "屏幕取色"
-    case .json: "格式化 JSON"
+    case .capture: tr("区域截图")
+    case .pin: tr("贴图")
+    case .history: tr("历史")
+    case .ocr: tr("识别文字")
+    case .color: tr("屏幕取色")
+    case .json: tr("格式化 JSON")
     }
   }
 
@@ -42,7 +42,14 @@ enum Command: String, CaseIterable {
 struct Shortcut: Codable, Equatable {
   let code: UInt32
   let modifiers: UInt32
-  let label: String
+  private let storedLabel: String
+  private enum CodingKeys: String, CodingKey {
+    case code, modifiers
+    case storedLabel = "label"
+  }
+  var label: String {
+    storedLabel.replacingOccurrences(of: "空格", with: tr("空格"))
+  }
 
   init(code: UInt16, flags: NSEvent.ModifierFlags, key: String) throws {
     let key = key.uppercased()
@@ -62,7 +69,7 @@ struct Shortcut: Codable, Equatable {
     modifiers = UInt32(
       (command ? cmdKey : 0) | (option ? optionKey : 0)
         | (control ? controlKey : 0) | (shift ? shiftKey : 0))
-    label =
+    storedLabel =
       (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "")
       + (command ? "⌘" : "") + (key == " " ? "空格" : key)
   }
@@ -74,10 +81,10 @@ enum ShortcutError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .invalid: "请用 ⌘、⌥ 或 ⌃ 搭配字母、数字或空格。"
-    case .reserved: "请避开常用编辑键和系统搜索快捷键。"
-    case .system(let code) where code == eventHotKeyExistsErr: "组合键已被占用，请换一个。"
-    case .system(let code): "系统无法更新快捷键（错误 \(code)）。"
+    case .invalid: tr("请用 ⌘、⌥ 或 ⌃ 搭配字母、数字或空格。")
+    case .reserved: tr("请避开常用编辑键和系统搜索快捷键。")
+    case .system(let code) where code == eventHotKeyExistsErr: tr("组合键已被占用，请换一个。")
+    case .system(let code): tr("系统无法更新快捷键（错误 %d）。", code)
     }
   }
 }

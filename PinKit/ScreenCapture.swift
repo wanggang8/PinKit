@@ -26,11 +26,11 @@ enum CaptureError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .permission: "请允许拾屏录制屏幕，授权后退出并重新打开拾屏。"
-    case .displayChanged: "显示器配置发生变化，请重新截图。"
-    case .missingApplication: "无法从截图中排除拾屏窗口，请关闭拾屏窗口后重试。"
-    case .render: "无法生成图像，请调整选区后重试。"
-    case .clipboard: "复制失败，剪贴板可能已清空。可以重新复制或保存图片。"
+    case .permission: tr("请允许拾屏录制屏幕，授权后退出并重新打开拾屏。")
+    case .displayChanged: tr("显示器配置发生变化，请重新截图。")
+    case .missingApplication: tr("无法从截图中排除拾屏窗口，请关闭拾屏窗口后重试。")
+    case .render: tr("无法生成图像，请调整选区后重试。")
+    case .clipboard: tr("复制失败，剪贴板可能已清空。可以重新复制或保存图片。")
     }
   }
 }

@@ -66,7 +66,7 @@ final class CaptureController {
       view.pinSelection()
       return
     }
-    do { try pins.paste() } catch { showError(error, title: "无法贴图") }
+    do { try pins.paste() } catch { showError(error, title: tr("无法贴图")) }
   }
   enum Destination { case save, copy, pin }
 
@@ -108,10 +108,10 @@ final class CaptureController {
     if let canvas = activeCanvas, canvas.hasEdits {
       let alert = NSAlert()
       alert.window.level = .modalPanel
-      alert.messageText = "要开始新的截图吗？"
-      alert.informativeText = "新截图会丢弃当前标注和撤销记录。"
-      alert.addButton(withTitle: "继续编辑").keyEquivalent = "\r"
-      alert.addButton(withTitle: "放弃并新截").hasDestructiveAction = true
+      alert.messageText = tr("要开始新的截图吗？")
+      alert.informativeText = tr("新截图会丢弃当前标注和撤销记录。")
+      alert.addButton(withTitle: tr("继续编辑")).keyEquivalent = "\r"
+      alert.addButton(withTitle: tr("放弃并新截")).hasDestructiveAction = true
       guard presentAlert(alert) == .alertSecondButtonReturn else { return }
     }
     if panels.isEmpty {
@@ -186,8 +186,8 @@ final class CaptureController {
     if let value {
       do {
         try pins.clipboard.copy(.text(value))
-        notice.show(value + " 已复制")
-      } catch { showError(error, title: "未能复制色值") }
+        notice.show(tr("%@ 已复制", value))
+      } catch { showError(error, title: tr("未能复制色值")) }
     }
     if standaloneColor {
       finish()
@@ -210,7 +210,7 @@ final class CaptureController {
         try Task.checkCancellation()
         endRecognition()
         guard pins.clipboard.board.changeCount == change else {
-          notice.show("剪贴板已更新，未复制识字结果。", avoiding: view.toolbar)
+          notice.show(tr("剪贴板已更新，未复制识字结果。"), avoiding: view.toolbar)
           return
         }
         onResult(text)
@@ -221,7 +221,7 @@ final class CaptureController {
           return
         }
         if closeOnSuccess { finish() }
-        notice.show("文字已复制", avoiding: view.toolbar, open: editResult)
+        notice.show(tr("文字已复制"), avoiding: view.toolbar, open: editResult)
       } catch {
         guard recognition != nil && !Task.isCancelled else { return }
         endRecognition()
@@ -300,7 +300,7 @@ final class CaptureController {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
     alert.window.level = .modalPanel
-    alert.messageText = "未能完成截图"
+    alert.messageText = tr("未能完成截图")
     alert.informativeText = error.localizedDescription
     _ = presentAlert(alert)
   }

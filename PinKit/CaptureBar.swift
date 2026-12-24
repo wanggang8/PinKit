@@ -4,11 +4,13 @@ import Carbon.HIToolbox
 private final class ToolButton: NSButton {
   override var allowsVibrancy: Bool { false }
   private let primary: Bool
+  private let labelKey: String
   var selected = false { didSet { style() } }
   private var hovering = false
   let perform: () -> Void
 
   init(_ symbol: String, title: String, primary: Bool = false, perform: @escaping () -> Void) {
+    labelKey = title
     self.primary = primary
     self.perform = perform
     super.init(frame: NSRect(x: 0, y: 0, width: primary ? 74 : 34, height: 34))
@@ -17,16 +19,7 @@ private final class ToolButton: NSButton {
     image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
     imagePosition = primary ? .imageLeading : .imageOnly
     imageHugsTitle = true
-    self.title = primary ? "复制" : ""
-    if primary {
-      attributedTitle = NSAttributedString(
-        string: "复制",
-        attributes: [
-          .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-        ])
-    }
-    toolTip = title
-    setAccessibilityLabel(title)
+    refreshLanguage()
     target = self
     action = #selector(pressed)
     wantsLayer = true
@@ -39,6 +32,19 @@ private final class ToolButton: NSButton {
   }
 
   required init?(coder: NSCoder) { nil }
+  func refreshLanguage() {
+    self.title = primary ? tr("复制") : ""
+    if primary {
+      attributedTitle = NSAttributedString(
+        string: tr("复制"),
+        attributes: [
+          .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+        ])
+    }
+    toolTip = tr(labelKey)
+    image?.accessibilityDescription = toolTip
+    setAccessibilityLabel(toolTip)
+  }
   @objc private func pressed() { perform() }
   override func mouseEntered(with event: NSEvent) {
     hovering = true
@@ -74,12 +80,12 @@ private final class ToolButton: NSButton {
 extension Ink {
   fileprivate var name: String {
     switch self {
-    case .red: "红色"
-    case .yellow: "黄色"
-    case .green: "绿色"
-    case .blue: "蓝色"
-    case .white: "白色"
-    case .black: "墨色"
+    case .red: tr("红色")
+    case .yellow: tr("黄色")
+    case .green: tr("绿色")
+    case .blue: tr("蓝色")
+    case .white: tr("白色")
+    case .black: tr("墨色")
     }
   }
 
@@ -125,14 +131,13 @@ final class CaptureBar: NSView {
 
   init() {
     super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 46))
-    toolTip = "拖动把手移动工具栏，单击复位"
-    setAccessibilityLabel("移动工具栏，方向键微调，空格复位")
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
     focusRingType = .exterior
     for tool in Tool.allCases {
       tools[tool] = add(tool.symbol, tool.rawValue, .tool(tool))
     }
     swatch = ToolButton("circle.fill", title: "标注颜色") { [weak self] in self?.chooseInk() }
-    updateSwatch()
     place(swatch)
     divide()
     undoButton = add("arrow.uturn.backward", "撤销 ⌘Z", .undo)
@@ -144,11 +149,19 @@ final class CaptureBar: NSView {
     add("xmark", "取消截图", .cancel)
     nextX += 6
     add("doc.on.doc", "复制截图 ⌘C", .copy, primary: true)
+    refreshLanguage()
     original = subviews.map(\.frame)
     setFrameSize(NSSize(width: nextX + 4, height: 46))
   }
 
   required init?(coder: NSCoder) { nil }
+
+  @objc private func refreshLanguage() {
+    toolTip = tr("拖动把手移动工具栏，单击复位")
+    setAccessibilityLabel(tr("移动工具栏，方向键微调，空格复位"))
+    for case let button as ToolButton in subviews { button.refreshLanguage() }
+    updateSwatch()
+  }
 
   func fit(width: CGFloat) {
     let compact = width < nextX + 4

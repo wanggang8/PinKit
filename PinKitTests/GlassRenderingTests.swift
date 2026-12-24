@@ -119,6 +119,13 @@ final class GlassRenderingTests: XCTestCase {
       XCTAssertEqual(
         try Renderer.png(frame.image, selection: XCTUnwrap(view.editor.selection)), before)
     }
+    defer { LanguageSettings.shared.apply(.system, preferred: ["zh"]) }
+    LanguageSettings.shared.apply(.english)
+    try await attach(panel, "EnglishCapture")
+    XCTAssertEqual(view.editor.selection, selection)
+    XCTAssertEqual(
+      try Renderer.png(frame.image, selection: XCTUnwrap(view.editor.selection)), before)
+    LanguageSettings.shared.apply(.chinese)
     view.toolbar.apply(reduceTransparency: true, increaseContrast: true, reduceMotion: true)
     try await attach(panel, "Capture-Opaque")
     XCTAssertEqual(
@@ -180,10 +187,10 @@ final class GlassRenderingTests: XCTestCase {
     defer { prefs.close() }
     prefs.appearance = NSAppearance(named: .aqua)
     let prefsImage = try await attach(prefs, "Settings-Light")
-    try checkHint(prefsImage, x: 19...339, y: 334...352, name: "Settings-Light")
+    try checkHint(prefsImage, x: 19...339, y: 380...398, name: "Settings-Light")
     prefs.appearance = NSAppearance(named: .darkAqua)
     let darkPrefs = try await attach(prefs, "Settings-Dark")
-    try checkHint(darkPrefs, x: 19...339, y: 334...352, name: "Settings-Dark")
+    try checkHint(darkPrefs, x: 19...339, y: 380...398, name: "Settings-Dark")
     settings.historyVisible = true
     prefs.appearance = NSAppearance(named: .darkAqua)
     try await attach(prefs, "Privacy-Dark")
@@ -289,5 +296,98 @@ extension GlassRenderingTests {
     XCTAssertNil(settings.bindings[.pin])
     XCTAssertNil(settings.message)
     XCTAssertEqual(cancelled, conflict)
+  }
+}
+
+extension GlassRenderingTests {
+  func testLanguageSwitchInLiveWindows() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let board = TestBoard()
+    let settings = Preferences(
+      defaults: defaults, clipboard: Clipboard(board), store: HistoryStore(url: nil))
+    settings.registerShortcuts()
+    let window = SettingsWindow(settings)
+    let clip = try sampleClip()
+    let pin = try PinWindow(
+      clip: clip, screen: XCTUnwrap(NSScreen.main), offset: 0, clipboard: settings.history.clipboard
+    )
+    let tools = TextTools(settings.history.clipboard)
+    tools.json = "{bad"
+    let editor = TextToolPanel(tools: tools)
+    let canvas = CapturePanel(frame: try testFrame(width: 820, height: 430))
+    let bar = try XCTUnwrap(canvas.canvas.toolbar.controls as? CaptureBar)
+    let copy = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "复制" })
+    defer {
+      editor.close()
+      window.close()
+      pin.close()
+      canvas.close()
+      settings.shortcut.stop()
+      settings.history.stop()
+      defaults.removePersistentDomain(forName: suite)
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    let original = settings.bindings
+    LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    window.appearance = NSAppearance(named: .aqua)
+    try await attach(window, "LanguageChinese")
+    let picker = NSPoint(x: 406, y: window.frame.height - 120)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: picker, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      NSApp.postEvent(event, atStart: false)
+    }
+    try await Task.sleep(for: .milliseconds(160))
+    XCTAssertEqual(LanguageSettings.shared.selection, .english)
+    try await attach(window, "LanguageEnglish")
+    func segmentLabels(_ view: NSView) -> [String] {
+      if let picker = view as? NSSegmentedControl {
+        return (0..<picker.segmentCount).compactMap { picker.label(forSegment: $0) }
+      }
+      return view.subviews.flatMap(segmentLabels)
+    }
+    let englishLabels = segmentLabels(try XCTUnwrap(window.contentView))
+    XCTAssertTrue(englishLabels.contains("System"), "\(englishLabels)")
+    XCTAssertFalse(englishLabels.contains("跟随系统"))
+    XCTAssertEqual(window.title, "PinKit Settings")
+    XCTAssertEqual(editor.title, "Format JSON")
+    XCTAssertTrue(pin.title.hasPrefix("Pin · "))
+    XCTAssertEqual(copy.title, "Copy")
+    XCTAssertEqual(copy.accessibilityLabel(), "Copy screenshot ⌘C")
+    XCTAssertEqual(settings.bindings, original)
+    settings.historyVisible = true
+    settings.history.policy.copies = true
+    settings.history.policy.external = true
+    settings.history.restricted = true
+    window.appearance = NSAppearance(named: .darkAqua)
+    try await attach(window, "EnglishPrivacy")
+    let history = settings.history
+    try await history.store.record(clip)
+    let list = HistoryWindow(history: history, pins: PinBoard(clipboard: history.clipboard))
+    defer { list.close() }
+    await list.model.load()
+    list.model.query = "screenshot"
+    XCTAssertEqual(list.model.results.count, 1)
+    try await attach(list, "EnglishHistory")
+    list.orderOut(nil)
+    window.orderOut(nil)
+    XCTAssertFalse(tools.apply(format: true, copy: false))
+    editor.setContentSize(.init(width: 522, height: 282))
+    try await attach(editor, "EnglishJSON")
+    let text = try XCTUnwrap(editor.firstResponder as? NSTextView)
+    text.setSelectedRange(.init(location: 1, length: 2))
+    settings.selectLanguage(.chinese)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertTrue(editor.firstResponder === text)
+    XCTAssertEqual(text.selectedRange(), NSRange(location: 1, length: 2))
+    XCTAssertEqual(tools.content, "{bad")
+    XCTAssertEqual(editor.title, "格式化 JSON")
+    XCTAssertEqual(copy.title, "复制")
+    XCTAssertEqual(pin.clip, clip)
+    XCTAssertEqual(board.writes, 0)
   }
 }

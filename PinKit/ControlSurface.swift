@@ -35,7 +35,7 @@ final class ToolbarSurface: NSView {
     guard #available(macOS 26, *), let glass = effect as? NSGlassEffectView else { return }
     glass.tintColor =
       effectiveAppearance.darkControls
-      ? NSColor.black.withAlphaComponent(0.48) : NSColor.white.withAlphaComponent(0.35)
+      ? NSColor.black.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.35)
   }
 
   init(controls: NSView, radius: CGFloat) {

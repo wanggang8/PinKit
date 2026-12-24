@@ -6,7 +6,18 @@ import SQLite3
 struct HistoryRow: Identifiable, Sendable {
   let id: String
   let kind: Clip.Kind
-  let title: String
+  let preview: String
+  let created: Date
+  var title: String {
+    switch kind {
+    case .capture:
+      tr(
+        "截图 · %@",
+        created.formatted(.dateTime.hour().minute().second().locale(LanguageSettings.locale)))
+    case .image: tr("剪贴板图片")
+    case .text: preview
+    }
+  }
   let updated: Date
   let width: Int
   let height: Int
@@ -19,10 +30,10 @@ enum HistoryError: LocalizedError {
   case missing, capacity, version
   var errorDescription: String? {
     switch self {
-    case .database(let code): "历史数据库操作失败（SQLite \(code)）。"
-    case .missing: "记录已失效，请重新打开历史。"
-    case .capacity: "历史空间不足，请移除大图或取消部分收藏。"
-    case .version: "历史库来自更高版本，请使用兼容版本打开。"
+    case .database(let code): tr("历史数据库操作失败（SQLite %d）。", code)
+    case .missing: tr("记录已失效，请重新打开历史。")
+    case .capacity: tr("历史空间不足，请移除大图或取消部分收藏。")
+    case .version: tr("历史库来自更高版本，请使用兼容版本打开。")
     }
   }
 }
@@ -174,15 +185,11 @@ actor HistoryStore {
         throw HistoryError.version
       }
       let created = Date(timeIntervalSince1970: sqlite3_column_double(s, 2))
-      let title: String
-      switch kind {
-      case .capture: title = "截图 · " + created.formatted(date: .omitted, time: .standard)
-      case .image: title = "剪贴板图片"
-      case .text: title = String(cString: sqlite3_column_text(s, 7))
-      }
+      let preview = kind == .text ? String(cString: sqlite3_column_text(s, 7)) : ""
       rows.append(
         HistoryRow(
-          id: String(cString: sqlite3_column_text(s, 0)), kind: kind, title: title,
+          id: String(cString: sqlite3_column_text(s, 0)), kind: kind, preview: preview,
+          created: created,
           updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 3)),
           width: Int(sqlite3_column_int(s, 5)), height: Int(sqlite3_column_int(s, 6)),
           star: sqlite3_column_int(s, 4) != 0))

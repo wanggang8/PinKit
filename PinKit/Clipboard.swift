@@ -36,9 +36,9 @@ enum ClipboardError: LocalizedError {
   case noImage, restricted, changed
   var errorDescription: String? {
     switch self {
-    case .noImage: "剪贴板里没有可用的图片。请先复制图片或框选截图。"
-    case .restricted: "无法读取剪贴板。请在系统设置中检查拾屏的粘贴权限。"
-    case .changed: "剪贴板内容已变化，请重新选择。"
+    case .noImage: tr("剪贴板里没有可用的图片。请先复制图片或框选截图。")
+    case .restricted: tr("无法读取剪贴板。请在系统设置中检查拾屏的粘贴权限。")
+    case .changed: tr("剪贴板内容已变化，请重新选择。")
     }
   }
 }

@@ -5,9 +5,9 @@ enum UtilityError: LocalizedError {
   case empty, invalidJSON, noText
   var errorDescription: String? {
     switch self {
-    case .empty: "请输入内容。"
-    case .invalidJSON: "JSON 无效，请检查括号、双引号和逗号。"
-    case .noText: "选区内没有识别到文字，请调整范围。"
+    case .empty: tr("请输入内容。")
+    case .invalidJSON: tr("JSON 无效，请检查括号、双引号和逗号。")
+    case .noText: tr("选区内没有识别到文字，请调整范围。")
     }
   }
 }
@@ -94,14 +94,15 @@ actor TextRecognizer {
   @Published var json = ""
   @Published var result = ""
   @Published var editingJSON = true
-  @Published var message: String?
+  @Published var failure: Error?
+  var message: String? { failure?.localizedDescription }
   let clipboard: Clipboard
   init(_ clipboard: Clipboard) { self.clipboard = clipboard }
   var content: String {
     get { editingJSON ? json : result }
     set {
       if editingJSON { json = newValue } else { result = newValue }
-      message = nil
+      failure = nil
     }
   }
 
@@ -110,16 +111,17 @@ actor TextRecognizer {
       guard !content.isEmpty else { throw UtilityError.empty }
       if format { json = try JSONFormatter.format(json) }
       if copy { try clipboard.copy(.text(content)) }
-      message = nil
+      failure = nil
       return true
     } catch {
-      message = error.localizedDescription
+      failure = error
       return false
     }
   }
 }
 
 struct TextToolView: View {
+  @ObservedObject private var language = LanguageSettings.shared
   @ObservedObject var tools: TextTools
   var close: () -> Void
   @FocusState private var focused: Bool
@@ -128,7 +130,7 @@ struct TextToolView: View {
       TextEditor(text: $tools.content)
         .font(tools.editingJSON ? .system(size: 14, design: .monospaced) : .body)
         .focused($focused)
-        .accessibilityLabel(tools.editingJSON ? "JSON 原文" : "识字结果")
+        .accessibilityLabel(tools.editingJSON ? tr("JSON 原文") : tr("识字结果"))
         .padding(8).background(
           Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10)
         )
@@ -142,13 +144,13 @@ struct TextToolView: View {
         }
       if let message = tools.message { Text(message).foregroundStyle(Color.issueText) }
       HStack {
-        Text("草稿仅保留到退出").font(.callout).foregroundStyle(Color.supportingText)
+        Text(tr("草稿仅保留到退出")).font(.callout).foregroundStyle(Color.supportingText)
         Spacer()
         if tools.editingJSON {
-          Button("格式化") { _ = tools.apply(format: true, copy: false) }
-          Button("原样复制") { if tools.apply(format: false, copy: true) { close() } }
+          Button(tr("格式化")) { _ = tools.apply(format: true, copy: false) }
+          Button(tr("原样复制")) { if tools.apply(format: false, copy: true) { close() } }
         }
-        Button(tools.editingJSON ? "格式化并复制" : "复制") {
+        Button(tools.editingJSON ? tr("格式化并复制") : tr("复制")) {
           if tools.apply(format: tools.editingJSON, copy: true) { close() }
         }.primaryAction()
       }
@@ -157,11 +159,15 @@ struct TextToolView: View {
 }
 
 final class TextToolPanel: NSPanel {
+  private let tools: TextTools
   init(tools: TextTools) {
+    self.tools = tools
     super.init(
       contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered,
       defer: false)
-    title = tools.editingJSON ? "格式化 JSON" : "识字结果"
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
+    refreshLanguage()
     isReleasedWhenClosed = false
     level = .modalPanel
     contentViewController = NSHostingController(
@@ -169,6 +175,7 @@ final class TextToolPanel: NSPanel {
     setContentSize(.init(width: 560, height: 360))
     center()
   }
+  @objc private func refreshLanguage() { title = tools.editingJSON ? tr("格式化 JSON") : tr("识字结果") }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     handleEditingKey(event) || super.performKeyEquivalent(with: event)
   }
@@ -193,7 +200,7 @@ final class TextToolPanel: NSPanel {
             self?.dismiss()
             open()
           } label: {
-            Text("查看与编辑").fontWeight(.semibold).foregroundStyle(.white)
+            Text(tr("查看与编辑")).fontWeight(.semibold).foregroundStyle(.white)
               .padding(.horizontal, 12).padding(.vertical, 6)
               .background(Color(red: 0.03, green: 0.33, blue: 0.74), in: Capsule())
           }.buttonStyle(.plain)

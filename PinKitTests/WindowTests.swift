@@ -218,7 +218,8 @@ extension WindowTests {
     let menu = try XCTUnwrap(status.menu)
     delegate.menuNeedsUpdate(menu)
     let titles = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title)
-    XCTAssertEqual(titles, ["区域截图", "贴图", "历史", "框选识字", "屏幕取色", "格式化 JSON", "设置…", "退出拾屏"])
+    XCTAssertEqual(
+      titles, ["区域截图", "贴图", "历史", "框选识字", "屏幕取色", "格式化 JSON", "语言 / Language", "设置…", "退出拾屏"])
     let index = try XCTUnwrap(menu.items.firstIndex(where: { $0.title == "设置…" }))
     menu.performActionForItem(at: index)
     let window = try XCTUnwrap(NSApp.windows.first { $0 is SettingsWindow && $0.isVisible })

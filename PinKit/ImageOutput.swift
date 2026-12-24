@@ -8,7 +8,8 @@ enum ImageOutput {
     panel.level = .modalPanel
     panel.allowedContentTypes = [.png]
     panel.nameFieldStringValue =
-      "拾屏 " + Date.now.formatted(.iso8601).replacingOccurrences(of: ":", with: "-") + ".png"
+      tr("拾屏") + " " + Date.now.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
+      + ".png"
     guard panel.runModal() == .OK, let url = panel.url else { return false }
     try await write(data, to: url)
     return true

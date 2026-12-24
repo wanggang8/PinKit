@@ -61,7 +61,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   init(frame: FrozenDisplay) {
     frameImage = frame
     super.init(frame: CGRect(origin: .zero, size: frame.display.bounds.size))
-    setAccessibilityLabel("截图画布，拖动框选，右键或 Esc 退出")
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
+    refreshLanguage()
     addSubview(toolbar)
     toolbar.isHidden = true
     bar.send = { [weak self] command in self?.perform(command) }
@@ -71,6 +73,13 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     }
   }
   required init?(coder: NSCoder) { nil }
+
+  @objc private func refreshLanguage() {
+    setAccessibilityLabel(tr("截图画布，拖动框选，右键或 Esc 退出"))
+    typing?.placeholderString = tr("输入标注文字")
+    typing?.setAccessibilityLabel(tr("文字标注，回车确认"))
+    invalidate()
+  }
 
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: .crosshair)
@@ -99,7 +108,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       || busy
     guard let selection, !toolbar.isHidden else { return }
     setAccessibilityValue(
-      "选区 \(Int(selection.rect.width)) × \(Int(selection.rect.height)) 像素，\(tool.rawValue)")
+      tr(
+        "选区 %@ 像素，%@", "\(Int(selection.rect.width)) × \(Int(selection.rect.height))",
+        tr(tool.rawValue)))
     bar.update(tool, ink: ink, editor: editor)
     let r = space.viewRect(selection.rect)
     let safe = safeArea
@@ -134,9 +145,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       if let p = samplePoint,
         let value = try? ColorSampler.hex(frameImage.image, at: space.pixel(p))
       {
-        label(value + "   ·   点击复制", x: p.x + 12, y: max(safeArea.minY, p.y - 38))
+        label(value + "   ·   " + tr("点击复制"), x: p.x + 12, y: max(safeArea.minY, p.y - 38))
       } else {
-        label("点击取色，右键或 Esc 取消", x: bounds.midX - 90, y: safeArea.minY + 22)
+        label(tr("点击取色，右键或 Esc 取消"), x: nil, y: safeArea.minY + 22)
       }
       return
     }
@@ -147,7 +158,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     mask.fill()
     guard let selection else {
       label(
-        recognizing ? "框选识字区域   ·   右键或 Esc 取消" : "拖动框选截图区域   ·   右键或 Esc 取消", x: bounds.midX - 114,
+        recognizing ? tr("框选识字区域   ·   右键或 Esc 取消") : tr("拖动框选截图区域   ·   右键或 Esc 取消"), x: nil,
         y: safeArea.minY + 26)
       return
     }
@@ -168,11 +179,11 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       !toolbar.isHidden
       && toolbar.frame.intersects(CGRect(x: r.minX, y: above, width: 120, height: 26))
     label(
-      busy ? (recognizing ? "正在识字…" : "正在生成 PNG…") : dimensions, x: r.minX,
+      busy ? (recognizing ? tr("正在识字…") : tr("正在生成 PNG…")) : dimensions, x: r.minX,
       y: above < safeArea.minY || overlap ? r.minY + 8 : above)
   }
 
-  private func label(_ string: String, x: CGFloat, y: CGFloat) {
+  private func label(_ string: String, x: CGFloat?, y: CGFloat) {
     let title = NSAttributedString(
       string: string,
       attributes: [
@@ -181,7 +192,8 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       ])
     let w = ceil(title.size().width) + 18
     let r = CGRect(
-      x: max(safeArea.minX, min(x, safeArea.maxX - w)), y: min(y, safeArea.maxY - 26), width: w,
+      x: max(safeArea.minX, min(x ?? (safeArea.midX - w / 2), safeArea.maxX - w)),
+      y: min(y, safeArea.maxY - 26), width: w,
       height: 26)
     NSColor(srgbRed: 0.08, green: 0.11, blue: 0.17, alpha: 1).setFill()
     NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()
@@ -203,7 +215,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     origin = space.pixel(point)
     if picking {
       do { onColor(try ColorSampler.hex(frameImage.image, at: origin)) } catch {
-        showError(error, title: "取色失败")
+        showError(error, title: tr("取色失败"))
       }
       return
     }
@@ -290,9 +302,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         y: max(safeArea.minY, min(point.y, r.maxY - 30)), width: w, height: 28))
     field.font = .systemFont(ofSize: 18)
     field.isAutomaticTextCompletionEnabled = false
-    field.placeholderString = "输入标注文字"
+    field.placeholderString = tr("输入标注文字")
     field.delegate = self
-    field.setAccessibilityLabel("文字标注，回车确认")
+    field.setAccessibilityLabel(tr("文字标注，回车确认"))
     typing = field
     addSubview(field)
     window?.makeFirstResponder(field)
@@ -322,8 +334,8 @@ final class CaptureView: NSView, NSTextFieldDelegate {
           text, at: anchor, in: current.rect, scale: space.scale, ink: ink)
       else {
         let alert = NSAlert()
-        alert.messageText = "选区放不下这些文字"
-        alert.informativeText = "请缩短文字，或取消输入后扩大选区。"
+        alert.messageText = tr("选区放不下这些文字")
+        alert.informativeText = tr("请缩短文字，或取消输入后扩大选区。")
         alert.runModal()
         window?.makeFirstResponder(field)
         return false
