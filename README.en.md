@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>A minimal screenshot tool for Mac</strong><br />
-  Capture a detail and mark it up. Return copies it. P keeps it on top.
+  Mark up a screenshot. Press Return to copy or P to keep it in view.
 </p>
 
 <p align="center">
@@ -16,7 +16,14 @@
 
 <p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple silicon &amp; Intel &nbsp; · &nbsp; Preview · Not notarized by Apple</sub></p>
 
-![PinKit’s annotation toolbar and a red arrow highlighting the peak of a sample chart](docs/capture.png)
+![PinKit’s annotation toolbar and a red arrow highlighting the peak of a sample chart](docs/capture-en.png)
+
+## Why PinKit
+
+- **Native and lightweight.** Built with Swift, AppKit and SwiftUI, with no third-party runtime. One local idle test measured about **15.7–24.2 MB** of physical memory.
+- **Offline text recognition.** Select text in an image and copy it with Apple Vision on your Mac. No accounts or image uploads.
+- **History is opt-in.** Choose whether to keep screenshots and other copies separately. PinKit polls the system clipboard only when you also enable recording from other apps.
+- **At home on macOS.** Light and dark appearances, Reduce Transparency and instant English and Chinese switching. Floating controls use Liquid Glass on macOS 26 and later when display settings allow.
 
 ## One screenshot, three ways to use it
 
@@ -24,7 +31,9 @@
 
 **Keep a reference in sight.** Press <kbd>P</kbd> to float the chart beside your report. It stays visible as you switch windows. Scroll to zoom, hold ⌘ and scroll to change opacity, or double-click to restore its size.
 
-**Take the number with you.** Click the text recognition tool to copy “42.6 km” from the chart. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
+![A training journal example beside a pinned chart with zoom and opacity controls](docs/pin-en.png)
+
+**Take the number with you.** Select the distance and click the text recognition tool to copy “42.6km” into your notes. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
 
 ## Find the thing you just copied
 
@@ -34,7 +43,16 @@ Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to open History. Find your mark
   <img src="docs/history-en.png" width="650" alt="History in dark mode with a starred chart, distance and HEX value on the left and a preview on the right" />
 </p>
 
-**History is off by default.** Choose what to keep in Settings → History & Privacy. No account required. Screenshots, recognition and history stay on your Mac.
+Choose what to keep in Settings → History & Privacy. Recording starts when you opt in. Earlier copies are not imported.
+
+<details>
+<summary>How was idle usage measured?</summary>
+
+One Apple M4 Pro Mac running macOS 27.3, using a Release build from the 0.3.9 build 13 source with an isolated bundle ID, global shortcuts disabled and history off. After a 60-second warm-up, we sampled physical memory with macOS `footprint` at one-minute intervals over three minutes (four readings). The readings were 15.73, 15.71, 24.18 and 24.22 MB. Cumulative CPU time from `ps` increased by 0.29 seconds over about 180 seconds, averaging 0.16% of one core.
+
+This is one idle observation. Captures, pins, OCR and large history collections use more resources.
+
+</details>
 
 ## Get started
 
