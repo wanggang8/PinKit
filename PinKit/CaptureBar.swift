@@ -5,7 +5,7 @@ private final class ToolButton: NSButton {
   override var allowsVibrancy: Bool { false }
   private let primary: Bool
   private let labelKey: String
-  var selected = false { didSet { style() } }
+  var selected = false { didSet { if selected != oldValue { style() } } }
   private var hovering = false
   let perform: () -> Void
 
@@ -110,6 +110,7 @@ final class CaptureBar: NSView {
     case undo, redo, ocr, pin, save, copy, cancel
   }
 
+  var moreMenu: () -> NSMenu? = { nil }
   var send: (Command) -> Void = { _ in }
   var move: (CGPoint?) -> Void = { _ in }
   private var start: NSPoint?
@@ -118,6 +119,7 @@ final class CaptureBar: NSView {
   private var tools: [Tool: ToolButton] = [:]
   private var undoButton: ToolButton!
   private var redoButton: ToolButton!
+  private var moreButton: ToolButton!
   private var swatch: ToolButton!
   private var color: Ink = .red {
     didSet {
@@ -146,6 +148,8 @@ final class CaptureBar: NSView {
     add("text.viewfinder", "识别选区文字并复制", .ocr)
     add("pin", "贴出选区 P", .pin)
     add("square.and.arrow.down", "保存 PNG ⌘S", .save)
+    moreButton = ToolButton("ellipsis", title: "更多操作") { [weak self] in self?.showMore() }
+    place(moreButton)
     add("xmark", "取消截图", .cancel)
     nextX += 6
     add("doc.on.doc", "复制截图 ⌘C", .copy, primary: true)
@@ -168,24 +172,26 @@ final class CaptureBar: NSView {
     guard compact != wrapped else { return }
     wrapped = compact
     let split = swatch.frame.maxX
-    let secondRow = split + 16
-    let compactWidth = max(split + 6, nextX + 10 - secondRow)
+    var nextButton: CGFloat = 6
     for (view, originalFrame) in zip(subviews, original) {
       var rect = originalFrame
       view.isHidden = false
       if compact {
         if rect.minX <= split {
           rect.origin.y += 38
-        } else if rect.minX < secondRow {
+        } else if view is NSBox {
           view.isHidden = true
         } else {
-          rect.origin.x -= secondRow - 6
+          rect.origin.x = nextButton
+          nextButton += rect.width + 2
         }
       }
       view.frame = rect
     }
     setFrameSize(
-      compact ? NSSize(width: compactWidth, height: 84) : NSSize(width: nextX + 4, height: 46))
+      compact
+        ? NSSize(width: max(split + 6, nextButton + 4), height: 84)
+        : NSSize(width: nextX + 4, height: 46))
     needsDisplay = true
   }
 
@@ -232,6 +238,11 @@ final class CaptureBar: NSView {
   private func updateSwatch() {
     swatch.image = color.swatchImage
     swatch.setAccessibilityValue(color.name)
+  }
+
+  private func showMore() {
+    moreMenu()?.popUp(
+      positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.minY), in: self)
   }
 
   private func chooseInk() {

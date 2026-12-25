@@ -20,10 +20,11 @@
 
 ## Why PinKit
 
-- **Native and lightweight.** Built with Swift, AppKit and SwiftUI, with no third-party runtime. One local idle test measured about **15.7–24.2 MB** of physical memory.
-- **Offline text recognition.** Select text in an image and copy it with Apple Vision on your Mac. No accounts or image uploads.
+- **Two shortcuts to remember.** Press <kbd>⇧⌘2</kbd> to capture or <kbd>⇧⌘1</kbd> to open History. Pin images, recognize text and pick colors with the mouse.
+- **Native and lightweight.** Built with Swift, AppKit and SwiftUI, with no third-party runtime. PinKit used about **15 MB at idle** in [local tests](docs/performance.md). The text recognition helper starts on demand and exits when done.
+- **Read text offline.** Copy text from a selection with Apple Vision. No account or image upload is required. PinKit covers pixelated areas with a solid fill before recognition.
 - **History is opt-in.** Choose whether to keep screenshots and other copies separately. PinKit polls the system clipboard only when you also enable recording from other apps.
-- **At home on macOS.** Light and dark appearances, Reduce Transparency and instant English and Chinese switching. Floating controls use Liquid Glass on macOS 26 and later when display settings allow.
+- **At home on macOS.** Switch between English and Simplified Chinese instantly. PinKit follows your appearance and Reduce Transparency settings. Floating controls use Liquid Glass on macOS 26 and later when display settings allow.
 
 ## One screenshot, three ways to use it
 
@@ -35,22 +36,22 @@
 
 **Take the number with you.** Select the distance and click the text recognition tool to copy “42.6km” into your notes. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
 
+In 0.3.11, open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
+
 ## Find the thing you just copied
 
-Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to open History. Find your marked-up chart, the distance and the color you sampled. Click an item to copy it again or star it for later.
+Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
 
 <p align="center">
   <img src="docs/history-en.png" width="650" alt="History in dark mode with a starred chart, distance and HEX value on the left and a preview on the right" />
 </p>
 
-Choose what to keep in Settings → History & Privacy. Recording starts when you opt in. Earlier copies are not imported.
-
 <details>
 <summary>How was idle usage measured?</summary>
 
-One Apple M4 Pro Mac running macOS 27.3, using a Release build from the 0.3.9 build 13 source with an isolated bundle ID, global shortcuts disabled and history off. After a 60-second warm-up, we sampled physical memory with macOS `footprint` at one-minute intervals over three minutes (four readings). The readings were 15.73, 15.71, 24.18 and 24.22 MB. Cumulative CPU time from `ps` increased by 0.29 seconds over about 180 seconds, averaging 0.16% of one core.
+An isolated Release build of 0.3.11 (15) ran on an Apple M4 Pro Mac with macOS 27.3, both default shortcuts enabled and history off. After a 30-second warm-up, we sampled every 20 seconds. In the latest two-minute run, seven readings showed **14.70–14.78 MB** of physical memory. Reported CPU time increased by about **0.01 seconds**.
 
-This is one idle observation. Captures, pins, OCR and large history collections use more resources.
+Capture, pins and text recognition use more memory. In a stress test with three 4K pins, 100 history previews and text recognition, the app and its helper reached a combined sampled peak of about **315 MB**. [See workloads, limitations and reproduction steps](docs/performance.md).
 
 </details>
 
@@ -99,6 +100,8 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 <details>
 <summary><strong>History and privacy</strong></summary>
 
+- In 0.3.11, an on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated areas are covered with a solid fill before recognition. Other annotations are ignored. The exported image still uses pixelation.
+- A clipboard marker preserves the screenshot category across restarts, including when you pin and copy the image again. Other apps may remove the marker when rewriting an image. History and pins limit full image decoding to 35,389,440 pixels (8192 × 4320) to bound memory usage.
 - **History is off by default.** Opening the panel never enables recording. Opt into screenshots and other copies separately in Settings → History & Privacy. Copies from other apps require another opt-in.
 - External monitoring checks for changes about once a second and can miss rapid copies. You can exclude apps by bundle ID. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
 - History lives in the sandbox at `Application Support/PinKit/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. Clear All History permanently removes favorites too.

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let permissionSeparator = NSMenuItem.separator()
   private var settings: Preferences!
   private let languageMenu = NSMenu()
+  private let languageItem = NSMenuItem(title: "语言 / Language", action: nil, keyEquivalent: "")
   private let preferences = NSMenuItem(
     title: "", action: #selector(openSettings), keyEquivalent: ",")
   private let quit = NSMenuItem(
@@ -56,12 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     session = CaptureController(settings: model, pins: pins)
     tools = TextTools(history.clipboard)
     session.onResult = { [weak self] text in self?.tools.result = text }
+    session.moreMenu = { [weak self] in self?.captureMenu() }
     session.editResult = { [weak self] in self?.editResult() }
     history.onFailure = { [weak self] in self?.session.notice.show($0) }
     history.onClear = { [weak self] in self?.historyWindow?.close() }
     pins.onReturn = { [weak self] in self?.session.resume() }
     permissionItem.target = self
-    permissionItem.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil)
     permissionHint.isEnabled = false
     for item in [permissionItem, permissionHint, permissionSeparator] {
       item.isHidden = true
@@ -83,7 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let item = menu.addItem(
         withTitle: command.name, action: #selector(runCommand(_:)), keyEquivalent: "")
       item.target = self
-      item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
       item.representedObject = command
       commands[command] = item
     }
@@ -91,9 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     resultItem.isHidden = true
     menu.addItem(resultItem)
     menu.addItem(.separator())
-    let language = menu.addItem(withTitle: "语言 / Language", action: nil, keyEquivalent: "")
-    language.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-    language.submenu = languageMenu
+    languageItem.submenu = languageMenu
+    menu.addItem(languageItem)
     for choice in AppLanguage.allCases {
       let item = languageMenu.addItem(
         withTitle: choice.label, action: #selector(selectLanguage(_:)), keyEquivalent: "")
@@ -101,7 +100,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       item.target = self
     }
     preferences.target = self
-    preferences.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
     menu.addItem(preferences)
     menu.addItem(quit)
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -122,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func refreshLanguage() {
-    guard let menu = status?.menu else { return }
+    guard status?.menu != nil else { return }
     session.notice.dismiss()
     preferences.title = tr("设置…")
     quit.title = tr("退出拾屏")
@@ -137,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       item.title = choice.label
       item.state = choice == LanguageSettings.shared.selection ? .on : .off
     }
-    menuNeedsUpdate(menu)
+    updateMenuTitles()
   }
 
   private func showPermissionHelp(_ needed: Bool) {
@@ -162,6 +160,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
+    for (item, symbol) in [
+      (preferences, "gearshape"), (permissionItem, "lock.shield"), (languageItem, "globe"),
+    ]
+    where item.image == nil {
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+    for (command, item) in commands where item.image == nil {
+      item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+    }
+    updateMenuTitles()
+  }
+
+  private func updateMenuTitles() {
     visibilityItem.isHidden = session?.activeCanvas == nil
     resumeItem.isHidden = visibilityItem.isHidden || pins.windows.isEmpty
     visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? tr("显示工具栏") : tr("隐藏工具栏")
@@ -172,6 +183,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       item.image?.accessibilityDescription = title
       item.title = title + (settings.shortcut.active(action).map { "    " + $0.label } ?? "")
     }
+  }
+
+  private func captureMenu() -> NSMenu {
+    let menu = NSMenu()
+    if let statusMenu = status.menu { menuNeedsUpdate(statusMenu) }
+    for command in [Command.history, .color, .json] {
+      if let source = commands[command], let item = source.copy() as? NSMenuItem {
+        menu.addItem(item)
+      }
+    }
+    menu.addItem(.separator())
+    for source in [visibilityItem, resumeItem, resultItem, preferences] where !source.isHidden {
+      if let item = source.copy() as? NSMenuItem { menu.addItem(item) }
+    }
+    return menu
   }
 
   @objc private func resume() { session.resume() }
@@ -244,9 +270,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let history = settings?.history, history.hasPendingWrites else { return .terminateNow }
-    history.stop()
+    guard let history = settings?.history, history.hasPendingWrites || pins.saves.isSaving else {
+      return .terminateNow
+    }
     Task {
+      guard await pins.saves.waitForSaves() else {
+        sender.reply(toApplicationShouldTerminate: false)
+        return
+      }
+      history.stopObserving()
       await history.flush()
       sender.reply(toApplicationShouldTerminate: true)
     }

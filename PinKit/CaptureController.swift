@@ -39,8 +39,8 @@ final class CaptureController {
   }
   var onResult: (String) -> Void = { _ in }
   var editResult: () -> Void = {}
+  var moreMenu: () -> NSMenu? = { nil }
   private(set) var recognition: Task<Void, Never>?
-  private var standaloneColor = false
   private let settings: Preferences
   private var panels: [CapturePanel] = []
   private(set) var task: Task<Void, Never>?
@@ -63,10 +63,12 @@ final class CaptureController {
   }
   func pin() {
     if let view = activeCanvas {
-      view.pinSelection()
+      view.output(.pin)
       return
     }
-    do { try pins.paste() } catch { showError(error, title: tr("无法贴图")) }
+    Task {
+      do { try await pins.paste() } catch { showError(error, title: tr("无法贴图")) }
+    }
   }
   enum Destination { case save, copy, pin }
 
@@ -84,10 +86,7 @@ final class CaptureController {
 
   private func endRecognition() {
     recognition = nil
-    for panel in panels where panel.canvas.recognizing {
-      panel.canvas.recognizing = false
-      panel.canvas.busy = false
-    }
+    activeCanvas?.operation = nil
   }
 
   func start(_ purpose: Purpose = .capture) {
@@ -101,7 +100,7 @@ final class CaptureController {
       }
       if purpose == .color {
         pins.hidden = true
-        canvas.picking = true
+        canvas.purpose = .color
         return
       }
     }
@@ -117,8 +116,14 @@ final class CaptureController {
     if panels.isEmpty {
       previousApplication = NSWorkspace.shared.frontmostApplication
     }
+    for panel in panels { panel.canvas.operation = .refreshing }
     task = Task {
-      defer { task = nil }
+      defer {
+        for panel in panels where panel.canvas.operation == .refreshing {
+          panel.canvas.operation = nil
+        }
+        task = nil
+      }
       do {
         let frames = try await freeze()
         try Task.checkCancellation()
@@ -139,14 +144,13 @@ final class CaptureController {
 
   func present(_ frames: [FrozenDisplay], purpose: Purpose) {
     for panel in panels { panel.close() }
-    standaloneColor = purpose == .color
     pins.capturing = true
-    pins.hidden = standaloneColor
+    pins.hidden = purpose == .color
     panels = frames.map { CapturePanel(frame: $0) }
     NSApp.activate(ignoringOtherApps: true)
     for panel in panels {
-      panel.canvas.picking = standaloneColor
-      panel.canvas.recognizing = purpose == .ocr
+      panel.canvas.moreMenu = moreMenu
+      panel.canvas.purpose = purpose
       panel.canvas.onCancel = { [weak self] in
         guard let self else { return }
         if recognition != nil { cancelRecognition() } else { finish() }
@@ -161,20 +165,17 @@ final class CaptureController {
         for other in panels where other !== panel { other.close() }
         panels = [panel]
         pins.hidden = false
-        if panel.canvas.recognizing, let selection = panel.canvas.editor.selection {
+        if panel.canvas.purpose == .ocr, let selection = panel.canvas.editor.selection {
+          panel.canvas.purpose = .capture
           recognize(panel.canvas, selection: selection, closeOnSuccess: true)
         } else if settings.quick {
-          panel.canvas.output(save: false)
+          panel.canvas.output(.copy)
         }
       }
       panel.canvas.onVisibility = { [weak self] in self?.toggleTools() }
-      panel.canvas.onPin = { [weak self, weak panel] selection in
+      panel.canvas.onOutput = { [weak self, weak panel] selection, destination in
         guard let panel else { return }
-        self?.deliver(panel.canvas, selection: selection, to: .pin)
-      }
-      panel.canvas.onOutput = { [weak self, weak panel] selection, save in
-        guard let panel else { return }
-        self?.deliver(panel.canvas, selection: selection, to: save ? .save : .copy)
+        self?.deliver(panel.canvas, selection: selection, to: destination)
       }
       panel.orderFront(nil)
       panel.makeFirstResponder(panel.canvas)
@@ -190,24 +191,25 @@ final class CaptureController {
         notice.show(tr("%@ 已复制", value))
       } catch { showError(error, title: tr("未能复制色值")) }
     }
-    if standaloneColor {
-      finish()
+    if let canvas = activeCanvas {
+      canvas.purpose = .capture
+      pins.hidden = canvas.hiddenTools
     } else {
-      activeCanvas?.picking = false
-      pins.hidden = activeCanvas?.hiddenTools == true
+      finish()
     }
   }
 
   private func recognize(_ view: CaptureView, selection: Selection, closeOnSuccess: Bool) {
     guard recognition == nil else { return }
-    view.busy = true
-    view.recognizing = true
+    view.operation = .recognizing
     let image = view.frameImage.image
     let change = pins.clipboard.board.changeCount
     let revision = settings.history.revision
     recognition = Task {
       do {
-        let text = try await recognizeText(image, selection.rect)
+        let input = try await Renderer.recognitionInput(image, selection: selection)
+        try Task.checkCancellation()
+        let text = try await recognizeText(input.0, input.1)
         try Task.checkCancellation()
         endRecognition()
         guard pins.clipboard.board.changeCount == change else {
@@ -233,14 +235,15 @@ final class CaptureController {
 
   private func deliver(_ view: CaptureView, selection: Selection, to destination: Destination) {
     guard task == nil else { return }
-    view.busy = true
+    view.operation = .exporting
     let image = view.frameImage.image
     let history = settings.history
     let revision = history.revision
+    let change = destination == .copy ? pins.clipboard.board.changeCount : nil
     task = Task {
       defer {
         task = nil
-        view.busy = false
+        view.operation = nil
       }
       do {
         let data = try await Task.detached(priority: .userInitiated) {
@@ -250,10 +253,16 @@ final class CaptureController {
         let clip = Clip(kind: .capture, data: data)
         switch destination {
         case .save:
-          if try await savePNG(data), !Task.isCancelled, revision == history.revision {
+          if try await pins.saves.perform({ try await self.savePNG(data) }), !Task.isCancelled,
+            revision == history.revision
+          {
             history.record(clip)
           }
         case .copy:
+          guard change == pins.clipboard.board.changeCount else {
+            notice.show(tr("剪贴板已更新，保留选区供再次复制。"), near: view)
+            return
+          }
           try pins.clipboard.copy(clip, record: revision == history.revision)
           finish()
         case .pin:
@@ -262,7 +271,7 @@ final class CaptureController {
           finish()
         }
       } catch {
-        if !Task.isCancelled { report(error) }
+        if !Task.isCancelled || destination == .save { report(error) }
       }
     }
   }

@@ -11,10 +11,23 @@ struct Clip: Sendable, Equatable {
   static func text(_ string: String) -> Clip { Clip(kind: .text, data: Data(string.utf8)) }
   var text: String? { kind == .text ? String(data: data, encoding: .utf8) : nil }
 
+  // Bound full decodes to one DCI 8K frame, independent of compressed file size.
+  static func source(_ data: Data) throws -> CGImageSource {
+    guard
+      let source = CGImageSourceCreateWithData(
+        data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      width > 0, height > 0
+    else { throw CaptureError.render }
+    guard width <= (8192 * 4320) / height else { throw ClipboardError.tooLarge }
+    return source
+  }
+
   func image(maxSize: Int? = nil) throws -> CGImage {
-    guard kind != .text, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-      throw CaptureError.render
-    }
+    guard kind != .text else { throw CaptureError.render }
+    let source = try Self.source(data)
     if let maxSize {
       let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -33,12 +46,34 @@ struct Clip: Sendable, Equatable {
 }
 
 enum ClipboardError: LocalizedError {
-  case noImage, restricted, changed
+  case noImage, restricted, changed, tooLarge
   var errorDescription: String? {
     switch self {
+    case .tooLarge: tr("图片像素过多，请先缩小图片。")
     case .noImage: tr("剪贴板里没有可用的图片。请先复制图片或框选截图。")
     case .restricted: tr("无法读取剪贴板。请在系统设置中检查拾屏的粘贴权限。")
     case .changed: tr("剪贴板内容已变化，请重新选择。")
+    }
+  }
+}
+
+enum ClipboardPayload: Sendable {
+  case ready(Clip)
+  case tiff(Data, canRecord: Bool)
+
+  func resolve() async throws -> Clip {
+    switch self {
+    case .ready(let clip): return clip
+    case .tiff(let data, let allowed):
+      try Task.checkCancellation()
+      return try autoreleasepool {
+        let source = try Clip.source(data)
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+          throw CaptureError.render
+        }
+        try Task.checkCancellation()
+        return Clip(kind: .image, data: try Renderer.encodePNG(image), canRecord: allowed)
+      }
     }
   }
 }
@@ -60,6 +95,7 @@ extension NSPasteboard: ClipboardBacking {}
 final class Clipboard {
   let board: any ClipboardBacking
   private(set) var ownChange: Int?
+  private static let captureType = NSPasteboard.PasteboardType("io.github.wanggang8.pinkit.capture")
   private var ownCapture: Date?
   var onCopy: (Clip) -> Void = { _ in }
   var exclusions: Set<String> = []
@@ -75,6 +111,9 @@ final class Clipboard {
       }
     } else {
       guard item.setData(clip.data, forType: .png) else { throw CaptureError.render }
+    }
+    if clip.kind == .capture && !item.setData(Data(), forType: Self.captureType) {
+      throw CaptureError.clipboard
     }
     if !clip.canRecord {
       guard item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) else {
@@ -100,7 +139,7 @@ final class Clipboard {
     return !excluding.contains(source.lowercased())
   }
 
-  func read(manualPin: Bool) throws -> Clip? {
+  func snapshot(manualPin: Bool) throws -> ClipboardPayload? {
     if board.name == .general, #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny {
       throw ClipboardError.restricted
     }
@@ -109,24 +148,35 @@ final class Clipboard {
       return nil
     }
     let allowed = Self.allowed(item, excluding: count == ownChange ? [] : exclusions)
-    guard manualPin || allowed else { return nil }
-    let result: Clip
+    let capture = item.types.contains(Self.captureType)
+    guard manualPin || (allowed && !capture) else { return nil }
+    let result: ClipboardPayload
     if let png = item.data(forType: .png) {
-      if count == ownChange, let ownCapture {
-        result = Clip(kind: .capture, data: png, created: ownCapture, canRecord: allowed)
-      } else {
-        result = Clip(kind: .image, data: png, canRecord: allowed)
-      }
-    } else if let tiff = item.data(forType: .tiff), let image = NSBitmapImageRep(data: tiff),
-      let png = image.representation(using: .png, properties: [:])
-    {
-      result = Clip(kind: .image, data: png, canRecord: allowed)
+      result = .ready(
+        Clip(
+          kind: capture ? .capture : .image, data: png,
+          created: count == ownChange ? (ownCapture ?? Date()) : Date(), canRecord: allowed))
+    } else if let tiff = item.data(forType: .tiff) {
+      result = .tiff(tiff, canRecord: allowed)
     } else if !manualPin, let text = item.string(forType: .string), !text.isEmpty {
-      result = .text(text)
+      result = .ready(.text(text))
     } else {
       return nil
     }
     guard board.changeCount == count else { throw ClipboardError.changed }
+    return result
+  }
+
+  func readForPin() async throws -> Clip {
+    let count = board.changeCount
+    guard let payload = try snapshot(manualPin: true) else { throw ClipboardError.noImage }
+    let result: Clip
+    switch payload {
+    case .ready(let clip): result = clip
+    case .tiff: result = try await payload.resolve()
+    }
+    try Task.checkCancellation()
+    guard count == board.changeCount else { throw ClipboardError.changed }
     return result
   }
 }

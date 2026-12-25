@@ -77,10 +77,7 @@ final class Preferences: ObservableObject {
     recording = recording == command ? nil : command
   }
 
-  func restoreDefaults() {
-    selectLanguage(.system)
-    quick = false
-    history.policy = HistoryPolicy()
+  func restoreShortcuts() {
     recording = nil
     problems = []
     for command in Command.allCases {
@@ -201,7 +198,7 @@ struct SettingsView: View {
         }.padding(.horizontal, 3)
       }
       HStack {
-        Button(tr("恢复默认"), action: settings.restoreDefaults)
+        Button(tr("还原快捷键"), action: settings.restoreShortcuts)
         Spacer()
         Button(tr("完成"), action: close).keyboardShortcut(.defaultAction).primaryAction()
       }

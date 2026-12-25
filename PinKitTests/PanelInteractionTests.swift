@@ -234,11 +234,10 @@ extension PanelInteractionTests {
       let original = try sampleClip()
       let source = try testFrame(width: 600, height: 400)
       var selection = try XCTUnwrap(Selection(source.display.bounds))
-      selection.marks = [
+      selection.add(
         Annotation(
           tool: .arrow, ink: .white, width: 10,
-          points: [CGPoint(x: 32, y: 42), CGPoint(x: 470, y: 260)])
-      ]
+          points: [CGPoint(x: 32, y: 42), CGPoint(x: 470, y: 260)]))
       let marked = Clip(kind: .capture, data: try Renderer.png(source.image, selection: selection))
       try await store.record(original)
       try await store.record(marked)

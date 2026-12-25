@@ -26,13 +26,13 @@ struct HistoryPolicy: Codable, Equatable {
   private let defaults: UserDefaults
   private var timer: Timer?
   private var count = 0
-  private var pending: [UUID: Task<Void, Never>] = [:]
-  private var lastWrite: Task<Void, Never>?
+  private var conversion: Task<Void, Never>?
+  private var pending: ArraySlice<Task<Void, Never>> = []
   private var sleeping = false
   private(set) var revision: UInt64 = 0
   var onClear: () -> Void = {}
   var onFailure: (String) -> Void = { _ in }
-  var hasPendingWrites: Bool { !pending.isEmpty }
+  var hasPendingWrites: Bool { conversion != nil || !pending.isEmpty }
   @Published private var problem: (() -> String)? {
     didSet { if let issue, issue != oldValue?() { onFailure(issue) } }
   }
@@ -90,7 +90,12 @@ struct HistoryPolicy: Codable, Equatable {
     }
     return true
   }
+  private func cancelConversion() {
+    conversion?.cancel()
+    conversion = nil
+  }
   func configureObservation() {
+    cancelConversion()
     timer?.invalidate()
     timer = nil
     clipboard.exclusions = policy.exclusions
@@ -122,9 +127,10 @@ struct HistoryPolicy: Codable, Equatable {
     let next = clipboard.board.changeCount
     guard next != count else { return }
     count = next
+    cancelConversion()
     guard next != clipboard.ownChange else { return }
     do {
-      let item = try clipboard.read(manualPin: false)
+      guard let item = try clipboard.snapshot(manualPin: false) else { return }
       // A pasteboard provider may run a nested event loop during a read.
       guard timer === observation, revision == startedAt else { return }
       guard canObserve else {
@@ -132,18 +138,31 @@ struct HistoryPolicy: Codable, Equatable {
         configureObservation()
         return
       }
-      if let item { record(item) }
+      switch item {
+      case .ready(let clip): record(clip)
+      case .tiff:
+        conversion = Task {
+          defer { if !Task.isCancelled { conversion = nil } }
+          do {
+            let clip = try await item.resolve()
+            guard !Task.isCancelled, revision == startedAt, canObserve,
+              clipboard.board.changeCount == next
+            else { return }
+            record(clip)
+          } catch { if !Task.isCancelled { problem = { error.localizedDescription } } }
+        }
+      }
     } catch { problem = { error.localizedDescription } }
   }
 
   func record(_ clip: Clip) {
     guard policy.accepts(clip) else { return }
-    let id = UUID()
-    let previous = lastWrite
-    let captures = policy.captures
-    let task = Task {
-      defer { pending[id] = nil }
+    let task = Task { [previous = pending.last, captures = policy.captures] in
       await previous?.value
+      defer {
+        pending.removeFirst()
+        if pending.isEmpty { pending = [] }
+      }
       guard !Task.isCancelled else { return }
       do {
         try await store.record(clip, allowCaptures: captures)
@@ -152,14 +171,17 @@ struct HistoryPolicy: Codable, Equatable {
         return
       } catch { problem = { tr("未保存到历史。%@", error.localizedDescription) } }
     }
-    pending[id] = task
-    lastWrite = task
+    pending.append(task)
   }
 
-  func flush() async { await lastWrite?.value }
+  func flush() async {
+    await conversion?.value
+    await pending.last?.value
+  }
   private func cancelWrites() {
+    cancelConversion()
     revision &+= 1
-    for task in pending.values { task.cancel() }
+    for task in pending { task.cancel() }
   }
 
   func clear() async {
@@ -173,6 +195,11 @@ struct HistoryPolicy: Codable, Equatable {
   }
 
   func stop() {
+    cancelConversion()
+    stopObserving()
+  }
+
+  func stopObserving() {
     timer?.invalidate()
     timer = nil
     NSWorkspace.shared.notificationCenter.removeObserver(self)

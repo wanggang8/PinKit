@@ -175,7 +175,7 @@ extension HistoryTests {
     }
     service.policy.copies = true
     try clipboard.copy(sampleClip())
-    let pasted = try XCTUnwrap(clipboard.read(manualPin: true))
+    let pasted = try await clipboard.readForPin()
     XCTAssertEqual(pasted.kind, .capture)
     try clipboard.copy(pasted)
     await service.flush()
@@ -261,7 +261,7 @@ extension HistoryTests {
     model.close()
     let before = try await db.list()
     XCTAssertTrue(before.isEmpty)
-    let retained = try XCTUnwrap(clipboard.read(manualPin: true))
+    let retained = try await clipboard.readForPin()
     try clipboard.copy(retained)
     await history.flush()
     let fromBoard = try await db.list()
@@ -310,7 +310,7 @@ extension HistoryTests {
       if secret { item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) }
       board.clearContents()
       XCTAssertTrue(board.writeObjects([item]))
-      try pins.paste()
+      try await pins.paste()
       let pin = try XCTUnwrap(pins.windows.first)
       pin.copyPin()
       pin.close()
@@ -323,6 +323,42 @@ extension HistoryTests {
 }
 
 extension HistoryTests {
+  func testHistoryFilterTracksLanguageAndSelectionChanges() async throws {
+    let id = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+    let history = HistoryService(
+      defaults: defaults, clipboard: Clipboard(TestBoard()), store: HistoryStore(url: nil))
+    let window = HistoryWindow(history: history, pins: PinBoard(clipboard: history.clipboard))
+    defer {
+      window.close()
+      history.stop()
+      defaults.removePersistentDomain(forName: id)
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    try await history.store.record(.text("first"))
+    try await history.store.record(.text("second"))
+    await window.model.load()
+
+    func picker(in view: NSView) -> NSSegmentedControl? {
+      if let control = view as? NSSegmentedControl { return control }
+      for subview in view.subviews {
+        if let control = picker(in: subview) { return control }
+      }
+      return nil
+    }
+    let root = try XCTUnwrap(window.contentView)
+    window.model.filter = .text
+    for (language, title) in [(AppLanguage.english, "Text"), (.chinese, "文本")] {
+      LanguageSettings.shared.apply(language)
+      window.model.step(1)
+      root.layoutSubtreeIfNeeded()
+      let control = try XCTUnwrap(picker(in: root))
+      let index = try XCTUnwrap(HistoryFilter.allCases.firstIndex(of: .text))
+      XCTAssertEqual(control.selectedSegment, index)
+      XCTAssertEqual(control.label(forSegment: index), title)
+    }
+  }
+
   func testNumberAndReturnCopyFromFilteredSnapshot() async throws {
     let id = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: id))

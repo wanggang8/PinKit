@@ -60,7 +60,7 @@ final class WindowTests: XCTestCase {
     view.toggleTools()
     var output: Selection?
     view.onOutput = { selection, _ in output = selection }
-    view.output(save: false)
+    view.output(.copy)
     XCTAssertEqual(output, view.editor.selection)
     var cancelled = false
     view.onCancel = { cancelled = true }
@@ -174,11 +174,16 @@ extension WindowTests {
     XCTAssertEqual(view.editor.selection, first)
     try key(6, "Z", [.command, .shift])
     XCTAssertEqual(view.editor.selection, second)
-    var requests: [Bool] = []
-    view.onOutput = { _, save in requests.append(save) }
+    var requests: [CaptureController.Destination] = []
+    view.onOutput = { selection, destination in
+      XCTAssertEqual(selection, second)
+      requests.append(destination)
+    }
     try key(1, "s")
     try key(8, "c")
-    XCTAssertEqual(requests, [true, false])
+    let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    bar.send(.pin)
+    XCTAssertEqual(requests, [.save, .copy, .pin])
   }
 
   func testWritingPNGAndInvalidDestination() async throws {
@@ -647,12 +652,12 @@ extension WindowTests {
     let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first)
     let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
     var delivered = false
-    view.onPin = { _ in delivered = true }
+    view.onOutput = { _, _ in delivered = true }
     view.onOCR = { _ in delivered = true }
     editor.setMarkedText(
       "gai", selectedRange: NSRange(location: 3, length: 0),
       replacementRange: NSRange(location: NSNotFound, length: 0))
-    view.pinSelection()
+    view.output(.pin)
     view.recognizeSelection()
     XCTAssertFalse(delivered)
     XCTAssertTrue(editor.hasMarkedText())

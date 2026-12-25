@@ -53,7 +53,8 @@ import XCTest
     let tools = TextTools(Clipboard(TestBoard()))
     tools.json = "{bad"
     tools.result = "识字结果"
-    XCTAssertFalse(tools.apply(format: true, copy: false))
+    let applied1 = await tools.apply(format: true, copy: false)
+    XCTAssertFalse(applied1)
     language.apply(.english)
     XCTAssertTrue(row.title.hasPrefix("Screenshot · "))
     XCTAssertEqual(text.title, "截图")

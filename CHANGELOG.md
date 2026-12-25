@@ -1,5 +1,17 @@
 # 更新记录 · Changelog
 
+## 0.3.11 · 未发布 / Unreleased
+
+- 识字前实色遮盖马赛克区域。截图来源随剪贴板条目保留，历史去重使用新截图的图像数据。
+- 修复重截、复制和保存时的操作冲突。优化历史搜索、失效记录处理、贴图显隐与键位重置。截图工具栏新增「更多操作」。
+- 识字按需启动并退出。TIFF 转换和 JSON 格式化移出主线程，大图增加解码上限。
+- 取色时局部重绘，移动选区时共享已有标注。减少历史面板反复开关后的内存残留。
+
+- Mask pixelated regions before OCR, preserve screenshot provenance on the clipboard and replace old image metadata when promoting a screenshot.
+- Protect edits, clipboard updates and pending saves. Improve history selection, pin visibility and shortcut resets. Add More Actions to the capture toolbar.
+- Run OCR in a short-lived helper. Move TIFF conversion and JSON formatting off the main thread and bound image decoding.
+- Redraw only the affected area when sampling colors, share annotations across selection moves and reduce memory retained after closing History.
+
 ## [0.3.10](https://github.com/wanggang8/PinKit/releases/tag/v0.3.10) · 预览版 / Preview
 
 - 菜单栏图标补上箭头。截图、框选识字和取色窗口覆盖菜单栏，贴图和保存对话框仍位于选区之上。

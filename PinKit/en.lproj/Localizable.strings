@@ -12,7 +12,7 @@
 "按新的组合键，Esc 取消，删除键清除。" = "Press a shortcut. Esc cancels. Delete clears it.";
 "点按键位可修改。打开历史不会自动开启记录。" = "Click to edit. Opening History doesn’t enable recording.";
 "框选后松手即复制" = "Copy on release after selecting an area";
-"恢复默认" = "Restore Defaults";
+"还原快捷键" = "Reset Shortcuts";
 "完成" = "Done";
 "拾屏设置" = "PinKit Settings";
 "%@快捷键未生效。%@" = "%@ shortcut inactive. %@";
@@ -174,3 +174,9 @@
 "文字标注，回车确认" = "Text annotation. Press Return to confirm.";
 "选区放不下这些文字" = "Text Doesn’t Fit";
 "请缩短文字，或取消输入后扩大选区。" = "Shorten the text or cancel and enlarge the selection.";
+"图片像素过多，请先缩小图片。" = "Too many pixels. Resize the image first.";
+"剪贴板已更新，保留选区供再次复制。" = "Clipboard changed. Your selection is ready to copy again.";
+"正在重新截图…" = "Taking a new screenshot…";
+"格式化中…" = "Formatting…";
+"更多操作" = "More Actions";
+"识字服务未能完成请求，请重试。" = "Text recognition failed. Try again.";

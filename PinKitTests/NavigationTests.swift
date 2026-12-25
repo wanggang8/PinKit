@@ -276,3 +276,45 @@ extension NavigationTests {
     }
   }
 }
+
+extension NavigationTests {
+  func testMoreMenuWorksWithoutHotKeys() async throws {
+    try await withApp { app, prefs, _ in
+      for command in Command.allCases { prefs.update(nil, for: command) }
+      let frame = try testFrame(width: 940, height: 480)
+      app.session.present([frame], purpose: .capture)
+      let panel = try XCTUnwrap(
+        NSApp.windows.compactMap { $0 as? CapturePanel }.first { $0.isVisible })
+      let view = panel.canvas
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let p = type == .leftMouseDown ? CGPoint(x: 60, y: 50) : CGPoint(x: 850, y: 300)
+        let event = try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: 1))
+        if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+      }
+      let before = try XCTUnwrap(view.editor.selection)
+      let menu = try XCTUnwrap(view.moreMenu())
+      XCTAssertNotNil(menu.item(withTitle: "历史")?.image)
+      XCTAssertNotNil(menu.item(withTitle: "设置…")?.image)
+      XCTAssertNotNil(menu.item(withTitle: "屏幕取色")?.image)
+      let i = try XCTUnwrap(menu.items.firstIndex { $0.title == "屏幕取色" })
+      menu.performActionForItem(at: i)
+      XCTAssertTrue(view.picking)
+      view.cancelOperation(nil)
+      XCTAssertEqual(view.editor.selection, before)
+      app.session.toggleTools()
+      XCTAssertTrue(view.hiddenTools)
+      let click = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .rightMouseDown, location: .zero,
+          modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1))
+      view.rightMouseDown(with: click)
+      XCTAssertFalse(view.hiddenTools)
+      XCTAssertTrue(panel.isVisible)
+    }
+  }
+}

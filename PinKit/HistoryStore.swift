@@ -155,6 +155,7 @@ actor HistoryStore {
   private let maxCount: Int
   private let maxBytes: Int
   private var connection: Database?
+  private var recentImage: (id: String, byteCount: Int)?
   init(url: URL?, maxCount: Int = 100, maxBytes: Int = 200 * 1024 * 1024) {
     self.url = url
     self.maxCount = maxCount
@@ -198,7 +199,9 @@ actor HistoryStore {
   }
 
   func clip(_ id: String) throws -> Clip {
-    try entry(id).clip
+    let clip = try entry(id).clip
+    if clip.kind != .text { recentImage = (id, clip.data.count) }
+    return clip
   }
 
   private func entry(_ id: String) throws -> Entry {
@@ -222,7 +225,7 @@ actor HistoryStore {
 
   func thumbnail(_ id: String, size: Int) throws -> CGImage {
     try Task.checkCancellation()
-    return try clip(id).image(maxSize: size)
+    return try entry(id).clip.image(maxSize: size)
   }
 
   private func makeRoom(_ db: Database, bytes: Int, evict: Bool) throws {
@@ -250,15 +253,30 @@ actor HistoryStore {
     }
   }
 
+  private func refreshRecentImage(_ value: Clip) throws -> Bool {
+    guard value.kind != .text, let recentImage, recentImage.byteCount == value.data.count,
+      let db = connection
+    else { return false }
+    return try db.transaction {
+      try db.execute(
+        "UPDATE clips SET updated=? WHERE id=? AND kind=? AND payload=?",
+        [.time(Date()), .string(recentImage.id), .number(value.kind.rawValue), .bytes(value.data)])
+      try Task.checkCancellation()
+      return db.affected != 0
+    }
+  }
+
   func record(_ value: Clip, allowCaptures: Bool = true) throws {
     guard value.canRecord, !value.data.isEmpty, allowCaptures || value.kind != .capture else {
       return
     }
     guard value.data.count <= maxBytes else { throw HistoryError.capacity }
+    try Task.checkCancellation()
+    if try refreshRecentImage(value) { return }
     let content = try Content(value)
     try Task.checkCancellation()
     let db = try open()
-    try db.transaction {
+    let recorded = try db.transaction { () -> String? in
       var matches: [String] = []
       try db.execute(
         "SELECT id FROM clips WHERE digest=? AND width=? AND height=?",
@@ -267,24 +285,32 @@ actor HistoryStore {
         matches.append(String(cString: sqlite3_column_text($0, 0)))
       }
       for id in matches {
-        let old = try clip(id)
+        let existing = try entry(id)
+        let old = existing.clip
         if try old.data != value.data && Content(old).pixels != content.pixels { continue }
-        guard old.kind != .capture || allowCaptures else { return }
-        let promote = value.kind == .capture && old.kind != .capture
-        try db.execute(
-          "UPDATE clips SET updated=?,kind=?,created=? WHERE id=?",
-          [
-            .time(Date()), .number((promote ? value : old).kind.rawValue),
-            .time(promote ? value.created : old.created), .string(id),
-          ])
+        guard old.kind != .capture || allowCaptures else { return nil }
+        if value.kind == .capture && (old.kind != .capture || old.data != value.data) {
+          // Replace the imported file too. Pixel equality says nothing about PNG metadata.
+          try db.execute("DELETE FROM clips WHERE id=?", [.string(id)])
+          var replacement = value
+          if old.kind == .capture { replacement.created = old.created }
+          try insert(
+            Entry(id: id, clip: replacement, updated: Date(), star: existing.star),
+            content: content, evict: true)
+        } else {
+          try db.execute("UPDATE clips SET updated=? WHERE id=?", [.time(Date()), .string(id)])
+        }
         try Task.checkCancellation()
-        return
+        return id
       }
+      let id = UUID().uuidString
       try insert(
-        Entry(id: UUID().uuidString, clip: value, updated: Date(), star: false), content: content,
+        Entry(id: id, clip: value, updated: Date(), star: false), content: content,
         evict: true)
       try Task.checkCancellation()
+      return id
     }
+    if let recorded, value.kind != .text { recentImage = (recorded, value.data.count) }
   }
 
   private func insert(_ item: Entry, content: Content, evict: Bool) throws {

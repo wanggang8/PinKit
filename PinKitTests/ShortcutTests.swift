@@ -189,6 +189,7 @@ extension ShortcutTests {
     XCTAssertEqual(prefs.shortcut.active(.capture), key)
     prefs.quick = true
     prefs.history.policy.copies = true
+    prefs.history.policy.excluded = "org.test.private"
     try prefs.history.clipboard.copy(.text("keep"))
     await prefs.history.flush()
     let second = Preferences(defaults: defaults, clipboard: Clipboard(TestBoard()), store: store)
@@ -204,14 +205,14 @@ extension ShortcutTests {
     prefs.shortcut.stop()
     second.update(key, for: .capture)
     XCTAssertEqual(second.shortcut.active(.capture), key)
-    second.restoreDefaults()
-    XCTAssertFalse(second.quick)
+    second.restoreShortcuts()
+    XCTAssertTrue(second.quick)
     XCTAssertEqual(second.bindings.count, 2)
     XCTAssertEqual(second.bindings[.capture]?.label, "⇧⌘2")
     XCTAssertEqual(second.bindings[.history]?.label, "⇧⌘1")
-    XCTAssertFalse(defaults.bool(forKey: "quickCopy"))
+    XCTAssertTrue(defaults.bool(forKey: "quickCopy"))
     XCTAssertNil(defaults.data(forKey: "captureKey"))
-    XCTAssertEqual(second.history.policy, HistoryPolicy())
+    XCTAssertEqual(second.history.policy, prefs.history.policy)
     let saved = try await store.list()
     XCTAssertEqual(saved.map(\.title), ["keep"])
   }
@@ -242,7 +243,7 @@ extension ShortcutTests {
     }
     XCTAssertNil(next.bindings[.history])
     XCTAssertEqual(next.bindings[.capture]?.label, "⇧⌘2")
-    next.restoreDefaults()
+    next.restoreShortcuts()
     XCTAssertEqual(next.bindings[.history]?.label, "⇧⌘1")
     XCTAssertEqual(next.bindings[.capture]?.label, "⇧⌘2")
     XCTAssertFalse(next.history.policy.enabled)
@@ -267,7 +268,7 @@ extension ShortcutTests {
     XCTAssertNil(settings.shortcut.active(.history))
     XCTAssertTrue(settings.message?.contains("历史快捷键未生效") == true)
     XCTAssertFalse(settings.history.policy.enabled)
-    settings.restoreDefaults()
+    settings.restoreShortcuts()
     XCTAssertNil(settings.shortcut.active(.json))
     XCTAssertEqual(settings.shortcut.active(.history), key)
   }

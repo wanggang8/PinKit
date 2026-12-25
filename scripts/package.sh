@@ -37,36 +37,42 @@ fi
 if [[ -n "$identity" ]]; then
   keychain=${PINKIT_KEYCHAIN:-"$HOME/Library/Keychains/login.keychain-db"}
   codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none \
+    --identifier io.github.wanggang8.PinKit.OCR --options runtime --entitlements OCR/OCR.entitlements \
+    "$app/Contents/MacOS/PinKitOCR"
+  codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none \
     --options runtime --entitlements PinKit/PinKit.entitlements "$app"
 fi
 
-verify_app() {
+verify_binary() {
+  local binary=$1 identifier=$2 entitlements=$3 info dr arch
   if [[ -n "$identity" ]]; then
-    local requirement="identifier \"io.github.wanggang8.PinKit\" and certificate leaf = H\"$identity\""
-    codesign --verify --all-architectures --strict --deep --verbose=2 -R="$requirement" "$1"
-    local dr
-    dr=$(codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p')
+    local requirement="identifier \"$identifier\" and certificate leaf = H\"$identity\""
+    codesign --verify --all-architectures --strict --verbose=2 -R="$requirement" "$binary"
+    dr=$(codesign -d -r- "$binary" 2>&1 | sed -n 's/^designated => //p')
     if [[ -z "$dr" || "$dr" == *cdhash* ]]; then
       echo "Missing or build-specific designated requirement" >&2
       exit 1
     fi
-  else
-    codesign --verify --all-architectures --strict --deep --verbose=2 "$1"
   fi
   for arch in arm64 x86_64; do
-    lipo "$1/Contents/MacOS/PinKit" -verify_arch "$arch"
-    info=$(codesign -dv --arch "$arch" "$1" 2>&1)
+    lipo "$binary" -verify_arch "$arch"
+    info=$(codesign -dv --arch "$arch" "$binary" 2>&1)
     if [[ -z "$identity" ]]; then grep -Fx 'Signature=adhoc' <<<"$info"; fi
-    grep -Fx 'Identifier=io.github.wanggang8.PinKit' <<<"$info"
+    grep -Fx "Identifier=$identifier" <<<"$info"
+    codesign -d --arch "$arch" --entitlements - --xml "$binary" > "$work/entitlements.plist"
+    plutil -convert xml1 -o "$work/expected.plist" "$entitlements"
+    plutil -convert xml1 "$work/entitlements.plist"
+    diff -u "$work/expected.plist" "$work/entitlements.plist"
   done
-  if LC_ALL=C grep -aFq "$PWD/" "$1/Contents/MacOS/PinKit"; then
+  if LC_ALL=C grep -aFq "$PWD/" "$binary"; then
     echo "Build directory found in release binary" >&2
     exit 1
   fi
-  codesign -d --entitlements - --xml "$1" > "$work/entitlements.plist"
-  plutil -convert xml1 -o "$work/expected.plist" PinKit/PinKit.entitlements
-  plutil -convert xml1 "$work/entitlements.plist"
-  diff -u "$work/expected.plist" "$work/entitlements.plist"
+}
+verify_app() {
+  codesign --verify --all-architectures --strict --deep --verbose=2 "$1"
+  verify_binary "$1/Contents/MacOS/PinKit" io.github.wanggang8.PinKit PinKit/PinKit.entitlements
+  verify_binary "$1/Contents/MacOS/PinKitOCR" io.github.wanggang8.PinKit.OCR OCR/OCR.entitlements
 }
 verify_app "$app"
 

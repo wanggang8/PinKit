@@ -5,7 +5,7 @@ import XCTest
 @testable import PinKit
 
 @MainActor final class ToolTests: XCTestCase {
-  func testFormattingPreservesTokensAndDrafts() throws {
+  func testFormattingPreservesTokensAndDrafts() async throws {
     let json = #"{"a":123456789012345678901,"a":1.0200e+2,"t":["\u00e9","a, \"b",{},[]]}"#
     let formatted = try JSONFormatter.format(json)
     XCTAssertEqual(
@@ -27,12 +27,15 @@ import XCTest
     defer { board.releaseGlobally() }
     let tools = TextTools(Clipboard(board))
     tools.content = json
-    XCTAssertTrue(tools.apply(format: true, copy: true))
+    let applied1 = await tools.apply(format: true, copy: true)
+    XCTAssertTrue(applied1)
     XCTAssertEqual(board.string(forType: .string), formatted)
     tools.content = "{bad"
-    XCTAssertFalse(tools.apply(format: true, copy: true))
+    let applied2 = await tools.apply(format: true, copy: true)
+    XCTAssertFalse(applied2)
     XCTAssertEqual(board.string(forType: .string), formatted)
-    XCTAssertTrue(tools.apply(format: false, copy: true))
+    let applied3 = await tools.apply(format: false, copy: true)
+    XCTAssertTrue(applied3)
     XCTAssertEqual(board.string(forType: .string), "{bad")
     tools.editingJSON = false
     tools.content = "校对结果"

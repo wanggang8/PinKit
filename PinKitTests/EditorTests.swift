@@ -41,7 +41,7 @@ final class EditorTests: XCTestCase {
 
   func testMoveClampsMarksWithSelection() {
     var selection = initial
-    selection.marks.append(arrow)
+    selection.add(arrow)
     selection.move(by: CGPoint(x: -20, y: 130), within: pixels)
     XCTAssertEqual(selection.rect.origin, CGPoint(x: 0, y: 150))
     XCTAssertEqual(selection.marks[0].offset, CGPoint(x: -10, y: 130))
@@ -51,11 +51,11 @@ final class EditorTests: XCTestCase {
     var editor = Editor()
     editor.commit(initial)
     var a = initial
-    a.marks.append(arrow)
+    a.add(arrow)
     editor.commit(a)
     var b = Selection(CGRect(x: 200, y: 200, width: 100, height: 100))!
     editor.commit(b)
-    b.marks.append(
+    b.add(
       Annotation(
         tool: .ellipse, ink: .yellow, width: 6,
         points: [.init(x: 208, y: 208), .init(x: 235, y: 236)]))

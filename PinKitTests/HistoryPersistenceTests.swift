@@ -12,6 +12,7 @@ import XCTest
     let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try FileManager.default.removeItem(at: directory) }
     let path = directory.appendingPathComponent("history.sqlite")
     let board = TestBoard()
     let service = HistoryService(
@@ -22,7 +23,6 @@ import XCTest
       model.close()
       service.stop()
       defaults.removePersistentDomain(forName: id)
-      try? FileManager.default.removeItem(at: directory)
     }
     try await run(model, path, board)
   }
@@ -161,7 +161,7 @@ extension HistoryPersistenceTests {
       try service.clipboard.copy(other)
       let source = try testFrame(width: 600, height: 400)
       var selection = try XCTUnwrap(Selection(source.display.bounds))
-      selection.marks.append(
+      selection.add(
         Annotation(
           tool: .rectangle, ink: .white, width: 4,
           points: [.init(x: 90, y: 90), .init(x: 340, y: 250)]))
@@ -219,6 +219,8 @@ extension HistoryPersistenceTests {
       _ = try await db.remove(target)
       await model.act(.copy, on: target)
       XCTAssertEqual(model.error, HistoryError.missing.localizedDescription)
+      XCTAssertFalse(model.results.contains { $0.id == target.id })
+      XCTAssertNil(model.current)
       XCTAssertFalse(closed)
       XCTAssertEqual(board.writes, 1)
       XCTAssertNil(board.text)
@@ -264,6 +266,24 @@ extension HistoryPersistenceTests {
       XCTAssertEqual(model.pins.windows.first?.clip.data, image.data)
       XCTAssertEqual(board.text, "keep")
       XCTAssertEqual(try Data(contentsOf: file), image.data)
+    }
+  }
+}
+
+extension HistoryPersistenceTests {
+  func testUndoOrderAfterAnEarlierRowDisappears() async throws {
+    try await withDatabase { model, _, _ in
+      let store = model.history.store
+      for text in ["last", "restore me", "stale", "first"] {
+        try await store.record(.text(text))
+      }
+      await model.load()
+      let stale = model.rows[1]
+      await model.act(.remove, on: model.rows[2])
+      _ = try await store.remove(stale)
+      await model.act(.copy, on: stale)
+      await model.undo()
+      XCTAssertEqual(model.rows.map(\.title), ["first", "restore me", "last"])
     }
   }
 }

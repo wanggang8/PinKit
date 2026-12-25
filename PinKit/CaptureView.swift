@@ -6,30 +6,45 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   var onOCR: (Selection) -> Void = { _ in }
   var onColor: (String?) -> Void = { _ in }
   private var samplePoint: CGPoint?
-  var picking = false {
+  var picking: Bool { purpose == .color }
+  var purpose: CaptureController.Purpose = .capture {
     didSet {
       window?.acceptsMouseMovedEvents = picking
       samplePoint = nil
       invalidate()
     }
   }
-  var recognizing = false { didSet { invalidate() } }
-  var onPin: (Selection) -> Void = { _ in }
   var onCancel: () -> Void = {}
   var onSelection: () -> Void = {}
-  var onOutput: (Selection, Bool) -> Void = { _, _ in }
+  var onOutput: (Selection, CaptureController.Destination) -> Void = { _, _ in }
   var onVisibility: () -> Void = {}
   private(set) var editor = Editor()
   private var tool = Tool.move
   private var ink = Ink.red
   private let bar = CaptureBar()
+  var moreMenu: () -> NSMenu? {
+    get { bar.moreMenu }
+    set { bar.moreMenu = newValue }
+  }
   private(set) lazy var toolbar = ToolbarSurface(controls: bar, radius: 22)
   private var manualPosition: CGPoint?
   private var typing: NSTextField?
   private var anchor = CGPoint.zero
   private var holdingSpace = false
   private(set) var hiddenTools = false
-  var busy = false { didSet { invalidate() } }
+  enum Operation: String {
+    case refreshing = "正在重新截图…"
+    case recognizing = "正在识字…"
+    case exporting = "正在生成 PNG…"
+  }
+  var operation: Operation? {
+    didSet {
+      typing?.isEditable = operation != .refreshing
+      if operation == .refreshing { cancelGesture() } else { invalidate() }
+    }
+  }
+  var busy: Bool { operation != nil }
+  private var canEdit: Bool { !picking && !busy && gesture == nil && typing == nil }
   var hasEdits: Bool { editor.hasMarks || typing?.stringValue.isEmpty == false }
 
   private enum Gesture {
@@ -107,9 +122,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    toolbar.isHidden =
-      picking || recognizing || hiddenTools || gesture != nil || typing != nil || selection == nil
-      || busy
+    toolbar.isHidden = !canEdit || hiddenTools || selection == nil
     guard let selection, !toolbar.isHidden else { return }
     setAccessibilityValue(
       tr(
@@ -140,18 +153,17 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     c.saveGState()
     c.translateBy(x: space.viewport.minX, y: space.viewport.minY)
     c.scaleBy(x: space.scale, y: space.scale)
-    var current = selection
-    if let draft { current?.marks.append(draft) }
-    Renderer.draw(frameImage.image, selection: picking ? nil : current, on: c)
+    Renderer.draw(frameImage.image, selection: picking ? nil : selection, draft: draft, on: c)
     c.restoreGState()
 
     if picking {
+      let y = sampleBand.minY
       if let p = samplePoint,
         let value = try? ColorSampler.hex(frameImage.image, at: space.pixel(p))
       {
-        label(value + "   ·   " + tr("点击复制"), x: p.x + 12, y: max(safeArea.minY, p.y - 38))
+        label(value + "   ·   " + tr("点击复制"), x: p.x + 12, y: y)
       } else {
-        label(tr("点击取色，右键或 Esc 取消"), x: nil, y: safeArea.minY + 22)
+        label(tr("点击取色，右键或 Esc 取消"), x: nil, y: y)
       }
       return
     }
@@ -161,8 +173,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     NSColor.black.withAlphaComponent(0.45).setFill()
     mask.fill()
     guard let selection else {
+      let ocr = purpose == .ocr || operation == .recognizing
       label(
-        recognizing ? tr("框选识字区域   ·   右键或 Esc 取消") : tr("拖动框选截图区域   ·   右键或 Esc 取消"), x: nil,
+        ocr ? tr("框选识字区域   ·   右键或 Esc 取消") : tr("拖动框选截图区域   ·   右键或 Esc 取消"), x: nil,
         y: safeArea.minY + 26)
       return
     }
@@ -183,11 +196,22 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       !toolbar.isHidden
       && toolbar.frame.intersects(CGRect(x: r.minX, y: above, width: 120, height: 26))
     label(
-      busy ? (recognizing ? tr("正在识字…") : tr("正在生成 PNG…")) : dimensions, x: r.minX,
+      operation.map { tr($0.rawValue) } ?? dimensions, x: r.minX,
       y: above < safeArea.minY || overlap ? r.minY + 8 : above)
   }
 
+  private static let labelHeight: CGFloat = 26
+
+  private var sampleBand: CGRect {
+    let area = safeArea
+    let y = samplePoint.map { max(area.minY, $0.y - Self.labelHeight - 12) } ?? area.minY + 22
+    return CGRect(
+      x: bounds.minX, y: min(y, area.maxY - Self.labelHeight),
+      width: bounds.width, height: Self.labelHeight)
+  }
+
   private func label(_ string: String, x: CGFloat?, y: CGFloat) {
+    let area = safeArea
     let title = NSAttributedString(
       string: string,
       attributes: [
@@ -196,9 +220,8 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       ])
     let w = ceil(title.size().width) + 18
     let r = CGRect(
-      x: max(safeArea.minX, min(x ?? (safeArea.midX - w / 2), safeArea.maxX - w)),
-      y: min(y, safeArea.maxY - 26), width: w,
-      height: 26)
+      x: max(area.minX, min(x ?? (area.midX - w / 2), area.maxX - w)),
+      y: min(y, area.maxY - Self.labelHeight), width: w, height: Self.labelHeight)
     NSColor(srgbRed: 0.08, green: 0.11, blue: 0.17, alpha: 1).setFill()
     NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()
     title.draw(at: CGPoint(x: r.minX + 9, y: r.midY - title.size().height / 2))
@@ -206,8 +229,11 @@ final class CaptureView: NSView, NSTextFieldDelegate {
 
   override func mouseMoved(with event: NSEvent) {
     guard picking else { return }
-    samplePoint = convert(event.locationInWindow, from: nil)
-    needsDisplay = true
+    let point = convert(event.locationInWindow, from: nil)
+    guard point != samplePoint else { return }
+    setNeedsDisplay(sampleBand.integral)
+    samplePoint = point
+    setNeedsDisplay(sampleBand.integral)
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -234,7 +260,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         gesture = .select
       } else if tool == .move {
         if event.clickCount == 2 {
-          output(save: false)
+          output(.copy)
           return
         }
         gesture = .move
@@ -279,7 +305,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       guard hypot(last.x - origin.x, last.y - origin.y) >= 1 || draft.points.count > 3 else {
         return
       }
-      next.marks.append(draft)
+      next.add(draft)
     }
     editor.commit(next)
     if case .select = gesture {
@@ -345,7 +371,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(field)
         return false
       }
-      current.marks.append(mark)
+      current.add(mark)
       editor.commit(current)
     }
     endText()
@@ -367,10 +393,10 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     case .ink(let next): ink = next
     case .undo: editor.undo()
     case .redo: editor.redo()
-    case .save: output(save: true)
+    case .save: output(.save)
     case .ocr: recognizeSelection()
-    case .pin: pinSelection()
-    case .copy: output(save: false)
+    case .pin: output(.pin)
+    case .copy: output(.copy)
     case .cancel: onCancel()
     }
     invalidate()
@@ -381,14 +407,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     onOCR(selection)
   }
 
-  func pinSelection() {
+  func output(_ destination: CaptureController.Destination) {
     guard !busy, commitText(), let selection = editor.selection else { return }
-    onPin(selection)
-  }
-
-  func output(save: Bool) {
-    guard !busy, let selection = editor.selection else { return }
-    onOutput(selection, save)
+    onOutput(selection, destination)
   }
 
   override func cancelOperation(_ sender: Any?) {
@@ -407,13 +428,17 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       onCancel()
     }
   }
-  override func rightMouseDown(with event: NSEvent) { cancelOperation(nil) }
+  override func rightMouseDown(with event: NSEvent) {
+    if hiddenTools && canEdit {
+      onVisibility()
+    } else {
+      cancelOperation(nil)
+    }
+  }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if typing != nil { return window?.handleEditingKey(event) == true }
-    guard !picking, typing == nil, !busy, gesture == nil, editor.selection != nil else {
-      return false
-    }
+    guard canEdit, editor.selection != nil else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     switch (event.keyCode, flags) {
     case (UInt16(kVK_ANSI_Z), .command): perform(.undo)
@@ -430,17 +455,17 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       cancelOperation(nil)
       return
     }
-    guard !picking, !busy, gesture == nil, typing == nil,
+    guard canEdit,
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       var current = editor.selection
     else { return }
     var d = CGPoint.zero
     switch Int(event.keyCode) {
     case kVK_Return, kVK_ANSI_KeypadEnter:
-      if !event.isARepeat { output(save: false) }
+      if !event.isARepeat { output(.copy) }
       return
     case kVK_ANSI_P:
-      if !event.isARepeat { pinSelection() }
+      if !event.isARepeat { output(.pin) }
       return
     case kVK_Space:
       holdingSpace = true

@@ -78,7 +78,7 @@ final class DeliveryTests: XCTestCase {
     let view = try f.select()
     let original = try XCTUnwrap(view.editor.selection)
     let outside = try XCTUnwrap(Selection(CGRect(x: 600, y: 350, width: 100, height: 100)))
-    view.onOutput(outside, false)
+    view.onOutput(outside, .copy)
     try await f.waitForDelivery()
     XCTAssertEqual(f.alerts.map(\.informativeText), [CaptureError.render.localizedDescription])
     XCTAssertEqual(f.board.text, "sentinel")
@@ -86,7 +86,7 @@ final class DeliveryTests: XCTestCase {
     XCTAssertEqual(view.editor.selection, original)
     XCTAssertFalse(view.busy)
     f.board.rejectWrites = true
-    view.output(save: false)
+    view.output(.copy)
     try await f.waitForDelivery()
     XCTAssertEqual(f.board.writes, 1)
     XCTAssertEqual(f.board.lastOptions, .currentHostOnly)
@@ -97,7 +97,7 @@ final class DeliveryTests: XCTestCase {
     XCTAssertFalse(view.busy)
     XCTAssertTrue(f.failures.isEmpty)
     f.board.rejectWrites = false
-    view.output(save: false)
+    view.output(.copy)
     try await f.waitForDelivery()
     XCTAssertEqual(f.board.writes, 2)
     XCTAssertEqual(f.alerts.count, 2)
@@ -152,7 +152,7 @@ final class DeliveryTests: XCTestCase {
     let saved = try await f.history.store.list()
     XCTAssertEqual(saved.count, 1)
     XCTAssertEqual(saved.first?.kind, .capture)
-    view.output(save: false)
+    view.output(.copy)
     try await f.waitForDelivery()
     XCTAssertEqual(f.board.items.first?.data(forType: .png), bytes)
     XCTAssertEqual(f.board.writes, 1)
@@ -241,7 +241,8 @@ extension DeliveryTests {
     XCTAssertEqual(tools.content, "可以找回的新文本")
     XCTAssertTrue(f.session.notice.panel?.isVisible == true)
     f.board.rejectWrites = false
-    XCTAssertTrue(tools.apply(format: false, copy: true))
+    let applied1 = await tools.apply(format: false, copy: true)
+    XCTAssertTrue(applied1)
     XCTAssertEqual(f.board.text, "可以找回的新文本")
   }
 
@@ -434,7 +435,7 @@ extension DeliveryTests {
     XCTAssertEqual(f.board.items.first?.data(forType: .png), old.data)
     XCTAssertEqual(f.board.writes, 1)
     XCTAssertNil(f.session.activeCanvas)
-    try f.pins.paste()
+    try await f.pins.paste()
     XCTAssertEqual(f.pins.windows.last?.clip.data, old.data)
     XCTAssertEqual(f.board.writes, 1)
   }
@@ -470,7 +471,7 @@ extension DeliveryTests {
         try await ImageOutput.write(data, to: file)
         return true
       }
-      canvas.output(save: true)
+      canvas.output(.save)
       try await f.waitForDelivery()
       f.session.pin()
       try await f.waitForDelivery()
@@ -496,7 +497,7 @@ extension DeliveryTests {
       try await ImageOutput.write(data, to: file)
       return true
     }
-    view.output(save: true)
+    view.output(.save)
     try await f.waitForDelivery()
     XCTAssertTrue(f.history.issue?.contains("未保存到历史") == true)
     f.session.pin()
@@ -556,7 +557,8 @@ extension DeliveryTests {
     XCTAssertEqual(f.board.text, "sentinel")
     let tools = TextTools(f.pins.clipboard)
     tools.json = "{\"offline\":true}"
-    XCTAssertTrue(tools.apply(format: true, copy: true))
+    let applied2 = await tools.apply(format: true, copy: true)
+    XCTAssertTrue(applied2)
     XCTAssertEqual(f.board.writes, 1)
     XCTAssertEqual(f.board.text, tools.json)
   }
@@ -641,5 +643,62 @@ extension DeliveryTests {
       XCTAssertEqual(f.board.items.first?.data(forType: .png), expected)
       XCTAssertFalse(panel.isVisible)
     }
+  }
+}
+
+extension DeliveryTests {
+  func testMosaicIsOpaqueForRecognitionAndDoesNotChangeExport() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    bar.send(.tool(.mosaic))
+    try f.draw(view, CGRect(x: 42, y: 44, width: 126, height: 68))
+    let original = try XCTUnwrap(view.editor.selection)
+    let before = try Renderer.png(f.frame.image, selection: original)
+    let origin = original.rect.origin
+    f.session.recognizeText = { image, rect in
+      let masked = try ColorSampler.hex(
+        image, at: CGPoint(x: rect.minX + 60 - origin.x, y: rect.minY + 60 - origin.y))
+      XCTAssertEqual(masked, "#000000")
+      XCTAssertEqual(
+        try ColorSampler.hex(image, at: CGPoint(x: rect.minX + 10, y: rect.minY + 10)), "#FF0000")
+      return "visible text"
+    }
+    bar.send(.ocr)
+    await f.session.recognition?.value
+    XCTAssertEqual(f.board.text, "visible text")
+    XCTAssertEqual(
+      try Renderer.png(f.frame.image, selection: XCTUnwrap(view.editor.selection)), before)
+  }
+
+  func testCopyCannotClobberNewerClipboardDuringEncoding() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    view.output(.copy)
+    f.board.external("newer")
+    try await f.waitForDelivery()
+    XCTAssertEqual(f.board.text, "newer")
+    XCTAssertEqual(f.board.writes, 0)
+    XCTAssertTrue(f.session.activeCanvas === view)
+    XCTAssertFalse(view.busy)
+    XCTAssertNotNil(f.session.notice.panel)
+  }
+
+  func testPendingReshootDisablesOldCanvasAndRestoresAfterFailure() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    let saved = view.editor.selection
+    f.session.freeze = { throw CaptureError.permission }
+    f.session.start()
+    XCTAssertTrue(view.busy)
+    try f.draw(view, CGRect(x: 30, y: 40, width: 80, height: 90))
+    XCTAssertEqual(view.editor.selection, saved)
+    await f.session.task?.value
+    XCTAssertFalse(view.busy)
+    XCTAssertTrue(f.session.activeCanvas === view)
+    XCTAssertEqual(view.editor.selection, saved)
   }
 }

@@ -26,10 +26,15 @@ for key, text in translations.items():
     if not text.strip() or re.findall(r"%[@d]", key) != re.findall(r"%[@d]", text):
         errors.append(f"{catalog.name}: check translation and placeholders for {key}")
 
+# Include enum raw values and toolbar labels that are passed indirectly to tr().
+literal_labels = {"简体中文", "语言 / Language", "截图 图片 screenshot image",
+                  "剪贴板图片 clipboard image", "文本 text"}
 for source in (root / "PinKit").glob("*.swift"):
-    for key in re.findall(r'\btr\(\s*"([^"]+)"', source.read_text()):
-        if key not in translations:
-            errors.append(f"{source.name}: missing English translation for {key}")
+    code = source.read_text()
+    keys = set(re.findall(r'\btr\(\s*"([^"]+)"', code))
+    keys.update(re.findall(r'"([^"\n]*[一-鿿][^"\n]*)"', code))
+    for key in sorted(keys - literal_labels - translations.keys()):
+        errors.append(f"{source.name}: missing English translation for {key}")
 
 if errors:
     raise SystemExit("\n".join(errors))

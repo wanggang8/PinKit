@@ -10,7 +10,7 @@ func sampleClip(kind: Clip.Kind = .capture, width: Int = 600) throws -> Clip {
 }
 
 @MainActor final class PinTests: XCTestCase {
-  func testIndependentWindowsAndUnchangedClipboard() throws {
+  func testIndependentWindowsAndUnchangedClipboard() async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let clipboard = Clipboard(board)
@@ -19,7 +19,7 @@ func sampleClip(kind: Clip.Kind = .capture, width: Int = 600) throws -> Clip {
     let a = try sampleClip()
     let b = try sampleClip(kind: .image, width: 800)
     try clipboard.copy(b)
-    try pins.paste()
+    try await pins.paste()
     try pins.pin(a)
     XCTAssertEqual(pins.windows.count, 2)
     XCTAssertEqual(board.data(forType: .png), b.data)
@@ -42,22 +42,25 @@ func sampleClip(kind: Clip.Kind = .capture, width: Int = 600) throws -> Clip {
     pin.close()
     XCTAssertEqual(pins.windows.count, 1)
     try clipboard.copy(.text("no image"))
-    XCTAssertThrowsError(try pins.paste())
+    do {
+      try await pins.paste()
+      XCTFail("Expected no image")
+    } catch { XCTAssertEqual(error as? ClipboardError, .noImage) }
     XCTAssertEqual(board.string(forType: .string), "no image")
   }
 
-  func testProtectedClipboardImageDoesNotBecomeRecordable() throws {
+  func testProtectedClipboardImageDoesNotBecomeRecordable() async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let clipboard = Clipboard(board)
     var image = try sampleClip(kind: .image)
     image.canRecord = false
     try clipboard.copy(image)
-    XCTAssertNil(try clipboard.read(manualPin: false))
-    let pin = try XCTUnwrap(clipboard.read(manualPin: true))
+    XCTAssertNil(try clipboard.snapshot(manualPin: false))
+    let pin = try await clipboard.readForPin()
     XCTAssertFalse(pin.canRecord)
     try clipboard.copy(pin)
-    XCTAssertNil(try clipboard.read(manualPin: false))
+    XCTAssertNil(try clipboard.snapshot(manualPin: false))
   }
 }
 
@@ -198,5 +201,19 @@ extension PinTests {
           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
     XCTAssertEqual(pins.windows.count, 1)
     XCTAssertTrue(pins.windows.first === pin)
+  }
+}
+
+extension PinTests {
+  func testNewPinDoesNotRevealHiddenReferences() throws {
+    let board = PinBoard(clipboard: Clipboard(TestBoard()))
+    defer { for pin in board.windows { pin.close() } }
+    try board.pin(sampleClip())
+    board.hidden = true
+    try board.pin(sampleClip())
+    XCTAssertFalse(board.windows[0].isVisible)
+    XCTAssertTrue(board.windows[1].isVisible)
+    board.hidden = false
+    XCTAssertTrue(board.windows.allSatisfy(\.isVisible))
   }
 }

@@ -80,7 +80,25 @@ enum Handle: CaseIterable {
 struct Selection: Equatable {
   static let minimum: CGFloat = 24
   var rect: CGRect
-  var marks: [Annotation] = []
+  private var annotations: [Annotation] = []
+  private var translation = CGPoint.zero
+
+  // Moves share the annotation buffer with undo snapshots. Resizing only changes the clip.
+  var marks: LazyMapCollection<[Annotation], Annotation> {
+    annotations.lazy.map { [translation] mark in
+      var placed = mark
+      placed.offset.x += translation.x
+      placed.offset.y += translation.y
+      return placed
+    }
+  }
+
+  mutating func add(_ mark: Annotation) {
+    var local = mark
+    local.offset.x -= translation.x
+    local.offset.y -= translation.y
+    annotations.append(local)
+  }
 
   init?(_ rect: CGRect) {
     guard rect.width >= Self.minimum, rect.height >= Self.minimum else { return nil }
@@ -91,9 +109,9 @@ struct Selection: Equatable {
     let x = max(-rect.minX, min(delta.x, size.width - rect.maxX))
     let y = max(-rect.minY, min(delta.y, size.height - rect.maxY))
     rect = rect.offsetBy(dx: x, dy: y)
-    for i in marks.indices {
-      marks[i].offset.x += x
-      marks[i].offset.y += y
+    if !annotations.isEmpty {
+      translation.x += x
+      translation.y += y
     }
   }
 }

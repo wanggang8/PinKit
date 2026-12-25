@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 final class PinBoard {
   private(set) var windows: [PinWindow] = []
   let clipboard: Clipboard
+  let saves = SaveCoordinator()
   var onReturn: () -> Void = {}
   var targetScreen: () -> NSScreen? = {
     NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
@@ -27,21 +28,19 @@ final class PinBoard {
 
   init(clipboard: Clipboard) { self.clipboard = clipboard }
 
-  func paste() throws {
-    guard let clip = try clipboard.read(manualPin: true) else { throw ClipboardError.noImage }
-    try pin(clip)
+  func paste() async throws {
+    try pin(await clipboard.readForPin())
   }
 
   func pin(_ clip: Clip) throws {
     guard let screen = targetScreen() else { throw CaptureError.displayChanged }
     let window = try PinWindow(
-      clip: clip, screen: screen, offset: windows.count % 6, clipboard: clipboard)
+      clip: clip, screen: screen, offset: windows.count % 6, clipboard: clipboard, saves: saves)
     window.onClose = { [weak self, weak window] in
       self?.windows.removeAll { $0 === window }
       self?.onReturn()
     }
     if capturing { window.level = .pinKitCaptureReference }
-    if hidden { hidden = false }
     windows.append(window)
     window.makeKeyAndOrderFront(nil)
   }
@@ -54,6 +53,7 @@ final class PinBoard {
 final class PinWindow: NSPanel, NSWindowDelegate {
   let clip: Clip
   private let clipboard: Clipboard
+  private let saves: SaveCoordinator
   private let picture = PinPicture()
   private let controls = NSStackView()
   private var labels: [(NSControl, String)] = []
@@ -67,9 +67,13 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   var onClose: () -> Void = {}
   override var canBecomeKey: Bool { true }
 
-  init(clip: Clip, screen: NSScreen, offset: Int, clipboard: Clipboard) throws {
+  init(
+    clip: Clip, screen: NSScreen, offset: Int, clipboard: Clipboard,
+    saves: SaveCoordinator = SaveCoordinator()
+  ) throws {
     let image = try clip.image()
     dimensions = "\(image.width) × \(image.height)"
+    self.saves = saves
     self.clip = clip
     self.clipboard = clipboard
     super.init(
@@ -238,7 +242,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   }
   @objc private func savePin() {
     Task {
-      do { _ = try await ImageOutput.save(clip.data) } catch {
+      do { _ = try await saves.perform { try await ImageOutput.save(self.clip.data) } } catch {
         showError(error, title: tr("未能保存贴图"))
       }
     }
@@ -255,7 +259,10 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     return true
   }
   override func cancelOperation(_ sender: Any?) { close() }
-  func windowWillClose(_ notification: Notification) { onClose() }
+  func windowWillClose(_ notification: Notification) {
+    contentView = nil
+    onClose()
+  }
 }
 
 extension CGRect {

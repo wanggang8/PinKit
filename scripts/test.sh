@@ -6,7 +6,7 @@ mode="${1:-all}"
 set --
 case "$mode" in
   core)
-    for suite in LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTests HistoryPersistenceTests \
+    for suite in PrivacyRegressionTests ToolTests/testRecognitionWithSyntheticText LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTests HistoryPersistenceTests \
       ToolTests/testColorSampling ToolTests/testFormattingPreservesTokensAndDrafts \
       ToolTests/testUnicodeEscapesAndFragmentsNeverChangeStrings; do
       set -- "$@" "-only-testing:PinKitTests/$suite"

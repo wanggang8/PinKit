@@ -124,29 +124,75 @@ enum Renderer {
     c.restoreGState()
   }
 
-  static func draw(_ image: CGImage, selection: Selection?, on c: CGContext) {
+  static func draw(
+    _ image: CGImage, selection: Selection?, draft: Annotation? = nil, on c: CGContext
+  ) {
     drawImage(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), on: c)
     guard let selection else { return }
     c.saveGState()
     c.clip(to: selection.rect)
     for mark in selection.marks { mark.draw(in: c, image: image) }
+    draft?.draw(in: c, image: image)
     c.restoreGState()
+  }
+
+  // OCR reads unannotated pixels, except that user-drawn mosaics are always opaque.
+  static func recognitionInput(_ image: CGImage, selection: Selection) async throws -> (
+    CGImage, CGRect
+  ) {
+    try Task.checkCancellation()
+    let r = selection.rect
+    let masks: [CGRect] = selection.marks.compactMap { mark -> CGRect? in
+      guard mark.tool == .mosaic, let start = mark.points.first, let end = mark.points.last else {
+        return nil
+      }
+      let zone = ImageSpace.rectangle(start, end).offsetBy(dx: mark.offset.x, dy: mark.offset.y)
+        .integral.intersection(r)
+      return zone.isEmpty ? nil : zone
+    }
+    guard !masks.isEmpty else { return (image, r) }
+    guard let c = bitmap(width: Int(r.width), height: Int(r.height)) else {
+      throw CaptureError.render
+    }
+    c.translateBy(x: -r.minX, y: r.maxY)
+    c.scaleBy(x: 1, y: -1)
+    draw(image, selection: nil, on: c)
+    c.setFillColor(CGColor(gray: 0, alpha: 1))
+    c.fill(masks)
+    guard let masked = c.makeImage() else { throw CaptureError.render }
+    return (masked, CGRect(origin: .zero, size: r.size))
   }
 
   static func png(_ image: CGImage, selection: Selection) throws -> Data {
     let r = selection.rect
-    guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(r),
-      let c = bitmap(width: Int(r.width), height: Int(r.height))
-    else { throw CaptureError.render }
+    guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(r) else {
+      throw CaptureError.render
+    }
+    if selection.marks.isEmpty, image.colorSpace?.name == CGColorSpace.sRGB,
+      let crop = image.cropping(to: r)
+    {
+      return try encodePNG(crop)
+    }
+    guard let c = bitmap(width: Int(r.width), height: Int(r.height)) else {
+      throw CaptureError.render
+    }
     c.translateBy(x: -r.minX, y: r.maxY)
     c.scaleBy(x: 1, y: -1)
     draw(image, selection: selection, on: c)
+    guard let output = c.makeImage() else { throw CaptureError.render }
+    return try encodePNG(output)
+  }
+
+  static func encodePNG(_ output: CGImage) throws -> Data {
     let data = NSMutableData()
-    guard let output = c.makeImage(),
+    guard
       let destination = CGImageDestinationCreateWithData(
         data, UTType.png.identifier as CFString, 1, nil)
     else { throw CaptureError.render }
-    CGImageDestinationAddImage(destination, output, nil)
+    let options = [
+      kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: IMAGEIO_PNG_FILTER_UP]
+    ]
+    CGImageDestinationAddImage(destination, output, options as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { throw CaptureError.render }
     return data as Data
   }

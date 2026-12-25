@@ -71,9 +71,15 @@ enum HistoryFilter: String, CaseIterable {
   let pins: PinBoard
   var dismiss: () -> Void = {}
   var openPrivacy: () -> Void = {}
-  @Published private(set) var rows: [HistoryRow] = []
-  @Published var query = "" { didSet { selected = results.first?.id } }
-  @Published var filter: HistoryFilter = .all { didSet { selected = results.first?.id } }
+  private var cached: (locale: Locale, rows: [HistoryRow])?
+  @Published private(set) var rows: [HistoryRow] = [] { didSet { cached = nil } }
+  @Published var query = "" { didSet { resetSelection() } }
+  @Published var filter: HistoryFilter = .all { didSet { resetSelection() } }
+
+  private func resetSelection() {
+    cached = nil
+    selected = results.first?.id
+  }
   @Published var selected: String?
   @Published private(set) var undoItem: (entry: HistoryStore.Entry, row: HistoryRow, index: Int)?
   @Published var failure: Error?
@@ -86,17 +92,24 @@ enum HistoryFilter: String, CaseIterable {
     self.history = history
     self.pins = pins
   }
-  var results: [HistoryRow] {
-    rows.filter { row in
-      guard filter.includes(row) else { return false }
-      let tag =
-        row.kind == .capture
-        ? "截图 图片 screenshot image" : row.kind == .image ? "剪贴板图片 clipboard image" : "文本 text"
-      return query.isEmpty
-        || (row.title + " " + tag + " " + row.dimensions).localizedCaseInsensitiveContains(query)
-    }
+  private func matches(_ row: HistoryRow) -> Bool {
+    guard filter.includes(row) else { return false }
+    guard !query.isEmpty else { return true }
+    if row.title.localizedCaseInsensitiveContains(query) { return true }
+    if row.kind == .text { return "文本 text".localizedCaseInsensitiveContains(query) }
+    let tags = row.kind == .capture ? "截图 图片 screenshot image" : "剪贴板图片 clipboard image"
+    return row.dimensions.localizedCaseInsensitiveContains(query)
+      || tags.localizedCaseInsensitiveContains(query)
   }
-  var current: HistoryRow? { rows.first { $0.id == selected } }
+  var results: [HistoryRow] {
+    if filter == .all && query.isEmpty { return rows }
+    let locale = LanguageSettings.locale
+    if let cached, cached.locale == locale { return cached.rows }
+    let filtered = rows.filter { matches($0) }
+    cached = (locale, filtered)
+    return filtered
+  }
+  var current: HistoryRow? { results.first { $0.id == selected } }
 
   func load() async {
     guard active, loading else { return }
@@ -129,19 +142,27 @@ enum HistoryFilter: String, CaseIterable {
 
   enum Action { case copy, pin, star, remove }
   func act(_ action: Action, on row: HistoryRow?) async {
-    guard active, !working, let id = row?.id, let row = rows.first(where: { $0.id == id }) else {
+    let visible = results
+    guard active, !working, let id = row?.id, let index = visible.firstIndex(where: { $0.id == id })
+    else {
       return
     }
     working = true
     failure = nil
     defer { working = false }
-    let index = results.firstIndex { $0.id == row.id } ?? 0
+    let row = visible[index]
+    let change = action == .copy ? history.clipboard.board.changeCount : nil
     do {
       switch action {
       case .copy, .pin:
         let clip = try await history.store.clip(row.id)
-        guard active else { return }
-        if action == .copy { try history.clipboard.copy(clip) } else { try pins.pin(clip) }
+        guard active, matches(row) else { return }
+        if action == .copy {
+          guard change == history.clipboard.board.changeCount else { throw ClipboardError.changed }
+          try history.clipboard.copy(clip)
+        } else {
+          try pins.pin(clip)
+        }
         dismiss()
       case .star:
         try await history.store.star(row)
@@ -154,24 +175,33 @@ enum HistoryFilter: String, CaseIterable {
         undoItem = (removed, rows[position], position)
         rows.remove(at: position)
       }
-      if !results.contains(where: { $0.id == selected }) {
+      if current == nil {
         let list = results
         selected = list.isEmpty ? nil : list[min(index, list.count - 1)].id
       }
+    } catch HistoryError.missing {
+      discardStale(id)
     } catch { self.failure = error }
   }
+  func discardStale(_ id: String) {
+    guard active, let position = rows.firstIndex(where: { $0.id == id }) else { return }
+    if let index = undoItem?.index, position < index { undoItem?.index = index - 1 }
+    rows.remove(at: position)
+    if selected == id { selected = nil }
+    failure = HistoryError.missing
+  }
   func undo() async {
-    guard active, !working, let undoItem else { return }
+    guard active, !working, let entry = undoItem?.entry else { return }
     working = true
     defer { working = false }
     do {
-      try await history.store.restore(undoItem.entry)
-      guard active else { return }
+      try await history.store.restore(entry)
+      guard active, let undoItem else { return }
       self.undoItem = nil
       failure = nil
       // Keep the panel snapshot stable until the next open, including keyboard shortcuts.
       rows.insert(undoItem.row, at: undoItem.index)
-      if results.contains(where: { $0.id == undoItem.row.id }) { selected = undoItem.row.id }
+      if matches(undoItem.row) { selected = undoItem.row.id }
     } catch { self.failure = error }
   }
 }
@@ -214,8 +244,22 @@ private struct HistoryTextPreview: View {
       do {
         let value = try await model.history.store.clip(row.id)
         if !Task.isCancelled { text = value.text }
+      } catch HistoryError.missing {
+        if !Task.isCancelled { model.discardStale(row.id) }
       } catch { if !Task.isCancelled { model.failure = error } }
     }
+  }
+}
+
+private struct HistoryFilterPicker: View {
+  @Binding var filter: HistoryFilter
+
+  var body: some View {
+    Picker(tr("筛选"), selection: $filter) {
+      ForEach(HistoryFilter.allCases, id: \.self) { option in
+        Text(tr(option.rawValue)).tag(option)
+      }
+    }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
   }
 }
 
@@ -226,6 +270,7 @@ struct HistoryView: View {
   @FocusState private var search: Bool
 
   var body: some View {
+    let results = model.results
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.supportingText)
@@ -238,15 +283,11 @@ struct HistoryView: View {
       }
       .padding(.horizontal, 14).padding(.vertical, 7)
       .floatingControls(radius: 20)
-      Picker(tr("筛选"), selection: $model.filter) {
-        ForEach(HistoryFilter.allCases, id: \.self) { filter in
-          Text(tr(filter.rawValue)).tag(filter)
-        }
-      }.pickerStyle(.segmented).labelsHidden().controlSize(.large).id(LanguageSettings.locale)
+      HistoryFilterPicker(filter: $model.filter).id(LanguageSettings.locale)
       Divider()
       if model.loading {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if model.results.isEmpty {
+      } else if results.isEmpty {
         ContentUnavailableView {
           Label(emptyTitle, systemImage: model.query.isEmpty ? "clock" : "magnifyingglass")
             .foregroundStyle(Color.supportingText)
@@ -262,7 +303,7 @@ struct HistoryView: View {
           ScrollViewReader { scroll in
             ScrollView {
               LazyVStack(spacing: 2) {
-                ForEach(model.results) { row in entry(row).id(row.id) }
+                ForEach(results) { row in entry(row).id(row.id) }
               }
             }.onChange(of: model.selected) { _, value in if let value { scroll.scrollTo(value) } }
           }.frame(width: 322)
@@ -282,7 +323,7 @@ struct HistoryView: View {
           }
         }
       }
-      if !model.results.isEmpty || model.undoItem != nil || model.error != nil
+      if !results.isEmpty || model.undoItem != nil || model.error != nil
         || history.issue != nil || history.restricted
       {
         Divider()
@@ -292,7 +333,7 @@ struct HistoryView: View {
           } else if model.undoItem != nil {
             Text(tr("已从历史移除"))
             Button(tr("撤销")) { Task { await model.undo() } }
-          } else if !model.results.isEmpty {
+          } else if !results.isEmpty {
             Text(tr("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制")).foregroundStyle(Color.supportingText)
           }
           Spacer()

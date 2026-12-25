@@ -62,7 +62,7 @@ struct NativeProbe {
         try clipboard.copy(Clip(kind: .capture, data: png))
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         guard clipboard.board.changeCount != previous,
-          let read = try clipboard.read(manualPin: true), read.data == png,
+          case .ready(let read) = try clipboard.snapshot(manualPin: true), read.data == png,
           png == expected
         else { throw Failure.board }
         let decoded = try read.image()

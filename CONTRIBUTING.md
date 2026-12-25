@@ -12,6 +12,9 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 | --- | --- |
 | `scripts/test.sh core` | Continuous integration tests for selection, rendering, clipboard policy, history, permission logic, colors and JSON |
 | `scripts/test.sh` | Full suite including global shortcuts, real windows, synthetic screenshots and Vision |
+| `Checks/run-workload.sh` | Optimized 4K TIFF and JSON runs. Compare main-actor time until the next turn and end-to-end elapsed time separately |
+| `Checks/run-workload.sh history` | Verify eight new 4K images and 24 recopy operations, including persisted bytes, order and favorites |
+| `Checks/run-workload.sh stress` | 100 synthetic 4K entries, three pins and six OCR requests. Measure host footprint after 60 seconds and check for retained windows. Sample child processes separately for combined peaks |
 | `Checks/run-probe.sh` | 4K PNG round trips and a second process writing to a dedicated test pasteboard |
 | `xcrun swift-format lint --strict --recursive PinKit PinKitTests Checks` | Swift formatting |
 | `scripts/package.sh` | Build the Release app, verify both architectures, ad hoc signing and entitlements, then mount, copy and check the DMG |
@@ -19,6 +22,8 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 全量测试需要保持桌面解锁，并会短暂打开测试窗口和注册全局快捷键。先保存草稿、关闭拾屏，测试时避免移动鼠标。检查跳过的用例，不能把跳过算作通过。界面改动请检查浅色、深色、降低透明度和增加对比度。
 
 Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the pointer still. Tests briefly show windows and register shortcuts. Review skips separately. For visual changes, check light, dark, Reduce Transparency and Increase Contrast.
+
+The embedded PinKitOCR executable inherits the app sandbox. Its only entitlements are App Sandbox and Inherit. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
 
 ## 发布 · Releases
 
