@@ -11,7 +11,7 @@
 "清除%@快捷键" = "Clear %@ shortcut";
 "按新的组合键，Esc 取消，删除键清除。" = "Press a shortcut. Esc cancels. Delete clears it.";
 "点按键位可修改。打开历史不会自动开启记录。" = "Click to edit. Opening History doesn’t enable recording.";
-"框选后松手即复制" = "Copy on release after selecting an area";
+"框选后松手即复制" = "Copy on mouse release";
 "还原快捷键" = "Reset Shortcuts";
 "完成" = "Done";
 "拾屏设置" = "PinKit Settings";
@@ -38,7 +38,10 @@
 "文本" = "Text";
 "收藏" = "Favorites";
 "搜索截图和剪贴板" = "Search screenshots and clipboard";
-"关闭历史" = "Close history";
+"清空搜索" = "Clear search";
+"登录时自动启动拾屏" = "Launch at login";
+"请在系统设置中允许登录时启动。" = "Allow PinKit to open at login in System Settings.";
+"滚动截图" = "Scrolling Capture";
 "筛选" = "Filter";
 "打开历史与隐私设置" = "Open History & Privacy";
 "截图 · %@" = "Screenshot · %@";
@@ -180,3 +183,16 @@
 "格式化中…" = "Formatting…";
 "更多操作" = "More Actions";
 "识字服务未能完成请求，请重试。" = "Text recognition failed. Try again.";
+"打开系统设置" = "Open System Settings";
+"请在标注前开始滚动截图" = "Start scrolling capture before adding annotations.";
+"框选滚动内容，避开固定栏   ·   Esc 取消" = "Select scrolling content, excluding fixed bars   ·   Esc to cancel";
+"正在拼接…" = "Stitching…";
+"截图中断，可保留已截内容" = "Stopped. Finish to keep the captured area.";
+"正在准备滚动截图…" = "Preparing scrolling capture…";
+"在选区内向上或向下滚动" = "Scroll up or down in the selection";
+"继续向下滚动" = "Keep scrolling down";
+"继续向上滚动" = "Keep scrolling up";
+"未能拼接，回滚后慢一些" = "Scroll back, then move more slowly";
+"请沿原方向继续滚动" = "Continue in the original direction";
+"已达上限，可保留已截内容" = "Size limit reached. Finish to keep the image.";
+"%@   ·   滚动查看长图" = "%@   ·   Scroll to review";

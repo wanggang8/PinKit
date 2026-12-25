@@ -275,11 +275,19 @@ struct HistoryView: View {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.supportingText)
         TextField(tr("搜索截图和剪贴板"), text: $model.query).textFieldStyle(.plain).font(.title3).focused(
-          $search)
-        Button(action: model.dismiss) {
-          Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.supportingText)
+          $search
+        ).frame(minHeight: 24)
+        if !model.query.isEmpty {
+          Button {
+            model.query = ""
+            search = true
+          } label: {
+            Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(
+              Color.supportingText
+            )
             .frame(width: 24, height: 24).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(tr("关闭历史"))
+          }.buttonStyle(.plain).accessibilityLabel(tr("清空搜索")).help(tr("清空搜索"))
+        }
       }
       .padding(.horizontal, 14).padding(.vertical, 7)
       .floatingControls(radius: 20)
@@ -473,7 +481,8 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     {
       switch Int(event.keyCode) {
       case kVK_Escape:
-        close()
+        guard !event.isARepeat else { return }
+        if model.query.isEmpty { close() } else { model.query = "" }
         return
       case kVK_UpArrow:
         model.step(-1)

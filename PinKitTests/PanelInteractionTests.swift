@@ -111,13 +111,14 @@ import XCTest
       defer { window.close() }
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(180))
-      try click(window, at: CGPoint(x: 385, y: window.frame.height - 177))
+      try click(window, at: CGPoint(x: 385, y: window.frame.height - 211))
       try await Task.sleep(for: .milliseconds(100))
       XCTAssertEqual(prefs.recording, .capture)
-      for target in [Command.pin, .capture] {
+      for target in [Command.scroll, .capture] {
         let before = window.firstResponder
         try key(
-          kVK_Tab, target == .pin ? "\t" : "\u{19}", in: window, flags: target == .pin ? [] : .shift
+          kVK_Tab, target == .scroll ? "\t" : "\u{19}", in: window,
+          flags: target == .scroll ? [] : .shift
         )
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(prefs.recording)
@@ -136,7 +137,7 @@ import XCTest
 }
 
 extension PanelInteractionTests {
-  private enum Exit: CaseIterable { case closeButton, escape, outside, settings, copy, pin }
+  private enum Exit: CaseIterable { case clearButton, escape, outside, settings, copy, pin }
 
   private func exerciseExits(track: @MainActor (Exit, HistoryWindow) -> Void) async throws {
     try await withPreferences { prefs, board in
@@ -171,9 +172,20 @@ extension PanelInteractionTests {
         XCTAssertEqual(model.results.count, 1)
         try await Task.sleep(for: .milliseconds(100))
         switch exit {
-        case .closeButton:
-          try click(panel, at: CGPoint(x: panel.frame.width - 44, y: panel.frame.height - 37))
-        case .escape: try key(kVK_Escape, "\u{1b}", in: panel)
+        case .clearButton, .escape:
+          if exit == .clearButton {
+            try click(panel, at: CGPoint(x: panel.frame.width - 44, y: panel.frame.height - 37))
+          } else {
+            try key(kVK_Escape, "\u{1b}", in: panel)
+          }
+          try await waitUntil { model.query.isEmpty && panel.firstResponder is NSTextView }
+          XCTAssertTrue(panel.isVisible)
+          XCTAssertEqual(closes, 0)
+          XCTAssertEqual(model.filter, .captures)
+          XCTAssertNotNil(model.undoItem)
+          XCTAssertEqual(model.results.count, 1)
+          XCTAssertEqual(board.text, "untouched")
+          try key(kVK_Escape, "\u{1b}", in: panel)
         case .outside:
           let blank = NSWindow(
             contentRect: NSRect(x: 35, y: 150, width: 150, height: 100), styleMask: [.titled],
@@ -370,9 +382,10 @@ extension PanelInteractionTests {
       XCTAssertEqual(rows.count, 3)
       let first = try XCTUnwrap(rows.first)
       panel.model.selected = rows.last?.id
-      let pointer = NSEvent.mouseLocation
-      panel.setFrameTopLeftPoint(CGPoint(x: pointer.x - 110, y: pointer.y + 146))
       panel.makeKeyAndOrderFront(nil)
+      // AppKit constrains the initial frame to the visible screen when ordering front.
+      let pointer = NSEvent.mouseLocation
+      panel.setFrameOrigin(CGPoint(x: pointer.x - 110, y: pointer.y + 146 - panel.frame.height))
       try await Task.sleep(for: .milliseconds(300))
       let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
       try XCTSkipUnless(
@@ -409,6 +422,9 @@ extension PanelInteractionTests {
       XCTAssertEqual(board.writes, 0)
       XCTAssertFalse(editor.hasMarkedText())
       XCTAssertEqual(editor.string, "s")
+      try key(kVK_Escape, "\u{1b}", in: panel)
+      try await waitUntil { panel.model.query.isEmpty }
+      XCTAssertTrue(panel.isVisible)
       try key(kVK_Escape, "\u{1b}", in: panel)
       try await waitUntil { !panel.isVisible }
       XCTAssertEqual(board.writes, 0)

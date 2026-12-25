@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 @preconcurrency import ScreenCaptureKit
 import SwiftUI
 import XCTest
@@ -108,7 +109,7 @@ final class GlassRenderingTests: XCTestCase {
     for (theme, name) in [(NSAppearance.Name.aqua, "Light"), (.darkAqua, "Dark")] {
       panel.appearance = NSAppearance(named: theme)
       let image = try await attach(panel, "Capture-" + name)
-      for label in ["矩形", "识别选区文字并复制", "取消截图"] {
+      for label in ["矩形", "滚动截图", "识别选区文字并复制", "取消截图"] {
         let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == label })
         let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: view)
         let ratio = try contrast(in: image, around: point)
@@ -188,10 +189,10 @@ final class GlassRenderingTests: XCTestCase {
     defer { prefs.close() }
     prefs.appearance = NSAppearance(named: .aqua)
     let prefsImage = try await attach(prefs, "Settings-Light")
-    try checkHint(prefsImage, x: 19...339, y: 380...398, name: "Settings-Light")
+    try checkHint(prefsImage, x: 19...339, y: 447...465, name: "Settings-Light")
     prefs.appearance = NSAppearance(named: .darkAqua)
     let darkPrefs = try await attach(prefs, "Settings-Dark")
-    try checkHint(darkPrefs, x: 19...339, y: 380...398, name: "Settings-Dark")
+    try checkHint(darkPrefs, x: 19...339, y: 447...465, name: "Settings-Dark")
     settings.historyVisible = true
     prefs.appearance = NSAppearance(named: .darkAqua)
     try await attach(prefs, "Privacy-Dark")
@@ -267,7 +268,7 @@ extension GlassRenderingTests {
       }
     }
     let initial = try await capture("Idle")
-    try click(window.frame.height - 177)
+    try click(window.frame.height - 211)
     let recording = try await capture("Recording")
     XCTAssertEqual(settings.recording, .capture)
     XCTAssertEqual(recording, initial)
@@ -280,7 +281,7 @@ extension GlassRenderingTests {
     let bound = try await capture("Bound")
     XCTAssertEqual(settings.bindings[.capture], key)
     XCTAssertEqual(bound, initial)
-    try click(window.frame.height - 210)
+    try click(window.frame.height - 277)
     try await Task.sleep(for: .milliseconds(150))
     XCTAssertEqual(settings.recording, .pin)
     settings.update(key, for: .pin)
@@ -334,7 +335,7 @@ extension GlassRenderingTests {
     let original = settings.bindings
     LanguageSettings.shared.apply(.system, preferred: ["zh"])
     window.appearance = NSAppearance(named: .aqua)
-    try await attach(window, "LanguageChinese")
+    let chinese = try await attach(window, "LanguageChinese")
     let picker = NSPoint(x: 406, y: window.frame.height - 120)
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       let event = try XCTUnwrap(
@@ -346,12 +347,23 @@ extension GlassRenderingTests {
     }
     try await Task.sleep(for: .milliseconds(160))
     XCTAssertEqual(LanguageSettings.shared.selection, .english)
-    try await attach(window, "LanguageEnglish")
+    let english = try await attach(window, "LanguageEnglish")
     func segmentLabels(_ view: NSView) -> [String] {
       if let picker = view as? NSSegmentedControl {
         return (0..<picker.segmentCount).compactMap { picker.label(forSegment: $0) }
       }
       return view.subviews.flatMap(segmentLabels)
+    }
+    // Check both visible labels, including the separate startup-options view.
+    for x in [55, 335] {
+      func labelPixels(_ image: CGImage) throws -> Data {
+        let rect = CGRect(x: x, y: 150, width: 100, height: 20)
+        let c = try XCTUnwrap(Renderer.bitmap(width: 100, height: 20))
+        c.draw(try XCTUnwrap(image.cropping(to: rect)), in: CGRect(origin: .zero, size: rect.size))
+        return Data(bytes: try XCTUnwrap(c.data), count: c.bytesPerRow * 20)
+      }
+      XCTAssertNotEqual(try labelPixels(chinese), try labelPixels(english))
+      try checkHint(english, x: x...(x + 99), y: 150...169, name: "Startup preference")
     }
     let englishLabels = segmentLabels(try XCTUnwrap(window.contentView))
     XCTAssertTrue(englishLabels.contains("System"), "\(englishLabels)")
@@ -393,5 +405,71 @@ extension GlassRenderingTests {
     XCTAssertEqual(copy.title, "复制")
     XCTAssertEqual(pin.clip, clip)
     XCTAssertEqual(board.writes, 0)
+  }
+}
+
+extension GlassRenderingTests {
+  func testScrollingControlsAndLongImage() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+    let model = ScrollOverlay(area: screen.insetBy(dx: 240, dy: 160), screen: screen)
+    let frame = try testFrame(width: 400, height: 2400)
+    var accept = 0
+    var cancel = 0
+    model.onDone = { accept += 1 }
+    model.onCancel = { cancel += 1 }
+    model.show()
+    defer {
+      model.close()
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    let controls = try XCTUnwrap(
+      NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
+    controls.appearance = NSAppearance(named: .aqua)
+    model.update(.init(width: 400, height: 2400, preview: frame.image, status: .down))
+    try await attach(controls, "Scroll-Light")
+    XCTAssertEqual(controls.frame.height, 66)
+    XCTAssertTrue(screen.contains(controls.frame))
+    controls.appearance = NSAppearance(named: .darkAqua)
+    LanguageSettings.shared.apply(.english)
+    model.update(.init(width: 400, height: 2400, preview: frame.image, status: .tooFast))
+    try await attach(controls, "Scroll-Dark")
+    XCTAssertEqual(controls.frame.height, 66)
+    model.update(.init(width: 400, height: 2400, preview: frame.image, status: .limit))
+    try await attach(controls, "Scroll-Limit")
+    XCTAssertEqual(controls.frame.height, 66)
+    for code in [kVK_Return, kVK_Escape] {
+      let key = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: 0, windowNumber: controls.windowNumber, context: nil, characters: "",
+          charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+      controls.sendEvent(key)
+    }
+    XCTAssertEqual(accept, 1)
+    XCTAssertEqual(cancel, 1)
+    let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 830, height: 540), scale: 1)
+    let editor = CapturePanel(frame: FrozenDisplay(display: display, image: frame.image))
+    defer { editor.close() }
+    editor.canvas.selectLongImage()
+    let start = try await attach(editor, "Long-Editor")
+    final class Wheel: NSEvent {
+      override var scrollingDeltaY: CGFloat { -3000 }
+      override var hasPreciseScrollingDeltas: Bool { true }
+    }
+    editor.canvas.scrollWheel(with: Wheel())
+    let end = try await attach(editor, "Long-End")
+    // Normalize the display profile through the same sRGB renderer used for exports.
+    func checkColor(_ image: CGImage, x: Int, expected: [Int]) throws {
+      let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: 200, width: 1, height: 1)))
+      let rgb = try XCTUnwrap(Renderer.bitmap(width: 1, height: 1))
+      rgb.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      let bytes = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+      for channel in 0..<3 {
+        XCTAssertEqual(Int(bytes[channel]), expected[channel], accuracy: 8)
+      }
+    }
+    try checkColor(start, x: 300, expected: [255, 0, 0])
+    try checkColor(end, x: 500, expected: [0, 255, 0])
+    XCTAssertEqual(editor.canvas.editor.selection?.rect.height, 2400)
   }
 }

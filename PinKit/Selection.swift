@@ -4,12 +4,18 @@ struct ImageSpace: Equatable {
   let pixels: CGSize
   let viewport: CGRect
 
-  init(pixels: CGSize, bounds: CGRect) {
+  init(pixels: CGSize, bounds: CGRect, scrollOffset: CGFloat? = nil, pixelScale: CGFloat = 1) {
     self.pixels = pixels
-    let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
+    let scale = min(
+      bounds.width / pixels.width,
+      scrollOffset == nil ? bounds.height / pixels.height : 1 / pixelScale)
     let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
+    let overflow = size.height - bounds.height
+    let y =
+      overflow > 0
+      ? bounds.minY - min(overflow, max(0, scrollOffset ?? 0)) : bounds.midY - size.height / 2
     viewport = CGRect(
-      x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+      x: bounds.midX - size.width / 2, y: y,
       width: size.width, height: size.height)
   }
 

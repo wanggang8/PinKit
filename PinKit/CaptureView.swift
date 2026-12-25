@@ -15,6 +15,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     }
   }
   var onCancel: () -> Void = {}
+  var onScroll: () -> Void = {}
   var onSelection: () -> Void = {}
   var onOutput: (Selection, CaptureController.Destination) -> Void = { _, _ in }
   var onVisibility: () -> Void = {}
@@ -45,7 +46,8 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   }
   var busy: Bool { operation != nil }
   private var canEdit: Bool { !picking && !busy && gesture == nil && typing == nil }
-  var hasEdits: Bool { editor.hasMarks || typing?.stringValue.isEmpty == false }
+  private(set) var longImage = false
+  var hasEdits: Bool { longImage || editor.hasMarks || typing?.stringValue.isEmpty == false }
 
   private enum Gesture {
     case select, move
@@ -64,7 +66,31 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   private var imageSize: CGSize {
     CGSize(width: frameImage.image.width, height: frameImage.image.height)
   }
-  private var space: ImageSpace { ImageSpace(pixels: imageSize, bounds: bounds) }
+  private var scrollOffset: CGFloat = 0
+  private var pageBounds: CGRect {
+    let area = safeArea
+    let header: CGFloat = 38
+    let footer: CGFloat = area.width < 720 ? 98 : 60
+    return CGRect(
+      x: area.minX, y: area.minY + header, width: area.width,
+      height: max(1, area.height - header - footer))
+  }
+  private var space: ImageSpace {
+    guard longImage else { return ImageSpace(pixels: imageSize, bounds: bounds) }
+    return ImageSpace(
+      pixels: imageSize, bounds: pageBounds, scrollOffset: scrollOffset,
+      pixelScale: frameImage.display.scale)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    guard longImage, gesture == nil, typing == nil, !busy else { return }
+    let maximum = max(0, space.viewport.height - pageBounds.height)
+    let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 28)
+    let offset = min(maximum, max(0, scrollOffset - delta))
+    guard scrollOffset != offset else { return }
+    scrollOffset = offset
+    invalidate()
+  }
   private var safeArea: CGRect {
     var area = bounds.insetBy(dx: 8, dy: 8)
     if let window, let screen = window.screen {
@@ -108,6 +134,12 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     if !toolbar.isHidden { addCursorRect(toolbar.frame, cursor: .arrow) }
   }
 
+  func selectLongImage() {
+    longImage = true
+    editor.commit(Selection(CGRect(origin: .zero, size: imageSize))!)
+    invalidate()
+  }
+
   func toggleTools() {
     hiddenTools.toggle()
     if hiddenTools { window?.makeFirstResponder(self) }
@@ -128,7 +160,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       tr(
         "选区 %@ 像素，%@", "\(Int(selection.rect.width)) × \(Int(selection.rect.height))",
         tr(tool.rawValue)))
-    bar.update(tool, ink: ink, editor: editor)
+    bar.update(tool, ink: ink, editor: editor, canScroll: !longImage)
     let r = space.viewRect(selection.rect)
     let safe = safeArea
     bar.fit(width: safe.width)
@@ -139,7 +171,11 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     let y =
       below + size.height <= safe.maxY
       ? below : above >= safe.minY ? above : safe.maxY - size.height
-    let p = manualPosition ?? CGPoint(x: r.maxX - size.width, y: y)
+    let anchor =
+      longImage
+      ? CGPoint(x: safe.midX - size.width / 2, y: safe.maxY - size.height)
+      : CGPoint(x: r.maxX - size.width, y: y)
+    let p = manualPosition ?? anchor
     toolbar.setFrameOrigin(
       CGPoint(
         x: max(safe.minX, min(p.x, safe.maxX - size.width)),
@@ -174,9 +210,11 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     mask.fill()
     guard let selection else {
       let ocr = purpose == .ocr || operation == .recognizing
-      label(
-        ocr ? tr("框选识字区域   ·   右键或 Esc 取消") : tr("拖动框选截图区域   ·   右键或 Esc 取消"), x: nil,
-        y: safeArea.minY + 26)
+      let hint =
+        purpose == .scroll
+        ? tr("框选滚动内容，避开固定栏   ·   Esc 取消")
+        : ocr ? tr("框选识字区域   ·   右键或 Esc 取消") : tr("拖动框选截图区域   ·   右键或 Esc 取消")
+      label(hint, x: nil, y: safeArea.minY + 26)
       return
     }
     let r = space.viewRect(selection.rect)
@@ -191,6 +229,12 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       ).fill()
     }
     let dimensions = "\(Int(selection.rect.width)) × \(Int(selection.rect.height))"
+    if longImage {
+      let info =
+        space.viewport.height > pageBounds.height ? tr("%@   ·   滚动查看长图", dimensions) : dimensions
+      label(operation.map { tr($0.rawValue) } ?? info, x: nil, y: safeArea.minY)
+      return
+    }
     let above = r.minY - 34
     let overlap =
       !toolbar.isHidden
@@ -395,6 +439,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     case .redo: editor.redo()
     case .save: output(.save)
     case .ocr: recognizeSelection()
+    case .scroll: if !longImage && commitText() { onScroll() }
     case .pin: output(.pin)
     case .copy: output(.copy)
     case .cancel: onCancel()

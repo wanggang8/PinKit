@@ -702,3 +702,59 @@ extension DeliveryTests {
     XCTAssertEqual(view.editor.selection, saved)
   }
 }
+
+extension DeliveryTests {
+  func testScrollToolbarCancelDiscardsFramesAndRestoresPins() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    var started = false
+    f.session.scrollSource = { _, rect in
+      XCTAssertEqual(rect, view.editor.selection?.rect)
+      started = true
+      try await Task.sleep(for: .seconds(5))
+      throw CaptureError.render
+    }
+    let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == "滚动截图" } as? NSButton)
+    button.performClick(nil)
+    let released = { [weak session = f.session.scrolling] in session == nil }
+    XCTAssertFalse(released())
+    for _ in 0..<30 where !started { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(started)
+    XCTAssertTrue(f.pins.hidden)
+    let controls = try XCTUnwrap(
+      NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
+    controls.sendEvent(
+      try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero,
+          modifierFlags: [], timestamp: 0, windowNumber: controls.windowNumber, context: nil,
+          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+          keyCode: UInt16(kVK_Escape))))
+    for _ in 0..<30 where !released() { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(released())
+    XCTAssertFalse(controls.isVisible)
+    XCTAssertFalse(f.pins.hidden)
+    XCTAssertFalse(f.pins.capturing)
+    XCTAssertEqual(f.board.text, "sentinel")
+    XCTAssertEqual(f.board.writes, 0)
+    XCTAssertTrue(f.alerts.isEmpty)
+  }
+
+  func testScrollToolbarPreservesExistingMarks() throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    bar.send(.tool(.arrow))
+    try f.draw(view, CGRect(x: 80, y: 50, width: 180, height: 90))
+    let before = try XCTUnwrap(view.editor.selection)
+    XCTAssertEqual(before.marks.count, 1)
+    bar.send(.scroll)
+    XCTAssertNil(f.session.scrolling)
+    XCTAssertEqual(view.editor.selection, before)
+    XCTAssertNotNil(f.session.notice.panel)
+    XCTAssertEqual(f.board.writes, 0)
+  }
+}

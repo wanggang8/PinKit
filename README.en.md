@@ -36,11 +36,23 @@
 
 **Take the number with you.** Select the distance and click the text recognition tool to copy “42.6km” into your notes. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
 
-In 0.3.11, open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
+Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
+
+## Capture a scrolling page
+
+Choose **Scrolling Capture** from the menu bar and select the content of a page or conversation, avoiding fixed headers. You can also press ⇧⌘2 and click the up/down arrow in the toolbar before annotating. Use the menu bar if Copy on mouse release is enabled.
+
+1. Wait for the scroll prompt. Scroll up or down inside the selection with a mouse or trackpad. The first movement sets the direction. Pause as needed while content loads.
+2. Check the thumbnail and dimensions. If stitching stalls, scroll back to the last overlap and continue more slowly. Animations, floating bars and repeated content can interfere.
+3. Click Done or press Return to edit. Scroll to review, annotate, copy or save the result. Esc cancels capture without changing the clipboard.
+
+Manual vertical scrolling works on one display. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 pixels in total, capture stops extending the image. You can keep the portion already stitched.
 
 ## Find the thing you just copied
 
 Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
+
+The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
 <p align="center">
   <img src="docs/history-en.png" width="650" alt="History in dark mode with a starred chart, distance and HEX value on the left and a preview on the right" />
@@ -58,6 +70,8 @@ Capture, pins and text recognition use more memory. In a stress test with three 
 ## Get started
 
 Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder in your menu bar. Grant Screen Recording permission and reopen PinKit before your first capture. Check the installation notes below before installing or updating.
+
+To open PinKit automatically, enable **Launch at login** in Settings → General & Shortcuts. This is off by default. If macOS needs approval, choose Open System Settings to review Login Items.
 
 <details>
 <summary><strong>Install, verify and grant permissions</strong></summary>
@@ -78,7 +92,7 @@ Only two global shortcuts are set by default. Every tool is available in the men
 | Task | How |
 | --- | --- |
 | Capture | **⇧⌘2**, then drag. Annotate with rectangles, ellipses, arrows, pen strokes, text or pixelation |
-| Copy or save | Return or ⌘C copies, ⌘S saves a PNG, Esc cancels. Enable “Copy on release after selecting an area” for faster captures |
+| Copy or save | Return or ⌘C copies, ⌘S saves a PNG, Esc cancels. Enable “Copy on mouse release” for faster captures |
 | Edit | ⌘Z undoes, ⇧⌘Z redoes. Drag the toolbar by its handle or press H to hide and show it |
 | Pin a reference | Press P after selecting, or copy an image and choose Pin Image. Scroll to zoom, ⌘-scroll to change opacity, double-click to restore size |
 | Retrieve an item | **⇧⌘1** opens History. Search and click to copy, use ↑ ↓ to preview and Return to copy, or press ⌘1–9 for the first nine filtered results |
@@ -91,7 +105,7 @@ Only two global shortcuts are set by default. Every tool is available in the men
 
 Starting with **0.3.9**, PinKit follows your system language preferences by default. Choose **语言 / Language** in the menu bar or open Settings → General & Shortcuts. Select System, 简体中文 or English. The change takes effect immediately and persists across launches. Version 0.3.8 has a Chinese-only interface.
 
-<img src="docs/settings-en.png" width="440" alt="Language selector and keyboard shortcuts" />
+<img src="docs/settings-en.png" width="440" alt="Language, launch at login, copy on mouse release and keyboard shortcuts" />
 
 Switching keeps your shortcuts, pins and drafts. It leaves copied content and OCR languages unchanged. macOS controls the language of system permission prompts and file dialogs.
 

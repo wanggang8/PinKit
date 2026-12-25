@@ -178,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? tr("显示工具栏") : tr("隐藏工具栏")
     resultItem.isHidden = tools.result.isEmpty
     for (action, item) in commands {
+      item.isEnabled = session.scrolling == nil
       let title =
         action == .ocr ? (session.activeCanvas == nil ? tr("框选识字") : tr("识别选区文字")) : action.name
       item.image?.accessibilityDescription = title
@@ -202,6 +203,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc private func resume() { session.resume() }
   @objc private func toggleTools() { session.toggleTools() }
+
+  func applicationDidResignActive(_ notification: Notification) {
+    session?.scrolling?.interrupt(CancellationError())
+  }
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
     session?.displaysChanged()
@@ -253,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func run(_ command: Command) {
-    guard NSApp.modalWindow == nil else { return }
+    guard session.scrolling == nil, NSApp.modalWindow == nil else { return }
     session.cancelRecognition()
     session.notice.dismiss()
     toolPanel?.close()
@@ -261,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if command != .history { historyWindow?.close() }
     switch command {
     case .capture: session.start()
+    case .scroll: session.start(.scroll)
     case .pin: session.pin()
     case .history: showHistory()
     case .json: showTool(json: true)
@@ -287,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     NotificationCenter.default.removeObserver(self, name: LanguageSettings.changed, object: nil)
+    session?.finish()
     settings?.history.stop()
     settings?.shortcut.stop()
     if let status { NSStatusBar.system.removeStatusItem(status) }

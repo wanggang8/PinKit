@@ -124,3 +124,19 @@ All 140 tests passed with no skips, including the 19 deferred in the locked sess
 按首轮压力场景复测一次，约每 10 ms 采样一次主进程和直接子进程的物理内存之和。合计峰值 315.46 MB，仍超过 250 MB 挑战目标。结束 60 秒后主进程为 50.15 MB，贴图和历史窗口残留数为 0，识字子进程均已退出。冷却期间的一次 `leaks` 检查报告 0 字节。测试使用独立剪贴板和合成数据，未覆盖已安装版本的升级授权流程。
 
 Seven readings over two minutes after a 30-second warm-up measured 14.70–14.78 MB for the isolated Release app with default shortcuts, history off and the first-run hint suppressed. Reported CPU time advanced from 0.08 to 0.09 seconds with no increase in package idle wakeups. A separate stress run sampled the host and OCR helpers every 10 ms. Their combined peak was 315.46 MB, above the 250 MB stretch goal. After 60 seconds the host used 50.15 MB with no pin or History windows and no OCR helpers remaining. A single leak check during cooldown reported zero bytes. Upgrade permissions were outside this test.
+
+## 0.3.12 (16) · 2026-12-25
+
+在同一台 Mac 上，完整回归中 151 项通过，1 项因指针靠近屏幕边缘而跳过。将历史悬停测试的窗口定位移到显示窗口之后，单独复测通过。合计覆盖 152 项。干净副本的 65 项核心测试全部通过。单独复测和核心测试中，Xcode 各报告一次线程优先级等待警告，完整回归未报告该警告。
+
+- 使用 ScreenCaptureKit 采集测试进程自己的窗口，验证预览更新、中断保留、编辑、保存和复制。另测取消时剪贴板不变。未采集用户桌面，未实测第三方应用的滚动兼容性。
+- 上下滚动分别对合成帧逐像素检查，另测重复帧、反向、无法匹配、回滚和像素上限。独立优化构建的拼接压力测试用 48 个 1440 × 1440 的中英文文本窗口，每次下移 384 像素。结果为 1440 × 19488，全部 48 段回比一致。一次运行中，单帧追加 P95 为 2.15 ms，进程物理内存峰值约 136.59 MB。计时只包含拼接和缩略图生成，峰值包含合成输入与结果核对。
+- 登录项启用、关闭、待批准、外部状态变化和失败只做模拟验证，未实际注册登录项或注销。通用 DMG 在本机用临时签名验证，未测试覆盖安装或升级授权。
+
+The full suite passed 151 tests and skipped one pointer-dependent case. The hover test passed separately after the test panel was positioned after opening, covering 152 distinct cases in total. All 65 core tests passed in a clean copy. Xcode reported a priority inversion warning in the separate hover and core runs. ScreenCaptureKit tests used only a window owned by the test process. Login item changes were simulated. No third-party window capture, login session, or upgrade was tested.
+
+One optimized stitching probe used 48 overlapping 1440 × 1440 text frames, moving 384 pixels each time. All source regions matched the 1440 × 19488 output pixel for pixel. Appending a frame and updating the preview took 2.15 ms at P95. The process peaked at 136.59 MB including input generation and output checks.
+
+独立 Release 应用保持默认快捷键和关闭历史的状态。预热 30 秒，之后 120 秒内采样 7 次。物理内存 13.96–14.19 MB，进程累计 CPU 用时显示值从 0.09 秒变为 0.10 秒，包空闲唤醒计数增量为 0。其他测试进程未计入。
+
+An isolated Release app with default shortcuts and history off used 13.96–14.19 MB across seven samples over two minutes after a 30-second warm-up. Reported CPU time advanced by 0.01 seconds and package idle wakeups did not increase.

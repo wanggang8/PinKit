@@ -107,7 +107,7 @@ final class CaptureBar: NSView {
   enum Command {
     case tool(Tool)
     case ink(Ink)
-    case undo, redo, ocr, pin, save, copy, cancel
+    case undo, redo, ocr, scroll, pin, save, copy, cancel
   }
 
   var moreMenu: () -> NSMenu? = { nil }
@@ -117,6 +117,7 @@ final class CaptureBar: NSView {
   private var initial = NSPoint.zero
   private var didMove = false
   private var tools: [Tool: ToolButton] = [:]
+  private var scrollButton: ToolButton!
   private var undoButton: ToolButton!
   private var redoButton: ToolButton!
   private var moreButton: ToolButton!
@@ -145,6 +146,7 @@ final class CaptureBar: NSView {
     undoButton = add("arrow.uturn.backward", "撤销 ⌘Z", .undo)
     redoButton = add("arrow.uturn.forward", "重做 ⇧⌘Z", .redo)
     divide()
+    scrollButton = add("arrow.up.and.down.square", "滚动截图", .scroll)
     add("text.viewfinder", "识别选区文字并复制", .ocr)
     add("pin", "贴出选区 P", .pin)
     add("square.and.arrow.down", "保存 PNG ⌘S", .save)
@@ -172,7 +174,7 @@ final class CaptureBar: NSView {
     guard compact != wrapped else { return }
     wrapped = compact
     let split = swatch.frame.maxX
-    var nextButton: CGFloat = 6
+    var nextButton: CGFloat = 4
     for (view, originalFrame) in zip(subviews, original) {
       var rect = originalFrame
       view.isHidden = false
@@ -183,6 +185,7 @@ final class CaptureBar: NSView {
           view.isHidden = true
         } else {
           rect.origin.x = nextButton
+          if rect.width == 34 { rect.size.width = 30 }
           nextButton += rect.width + 2
         }
       }
@@ -225,7 +228,8 @@ final class CaptureBar: NSView {
     nextX += 14
   }
 
-  func update(_ tool: Tool, ink: Ink, editor: Editor) {
+  func update(_ tool: Tool, ink: Ink, editor: Editor, canScroll: Bool = true) {
+    scrollButton.isEnabled = canScroll
     for (t, button) in tools {
       button.selected = tool == t
       button.setAccessibilityValue(tool == t ? 1 : 0)

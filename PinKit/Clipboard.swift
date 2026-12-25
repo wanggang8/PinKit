@@ -12,6 +12,7 @@ struct Clip: Sendable, Equatable {
   var text: String? { kind == .text ? String(data: data, encoding: .utf8) : nil }
 
   // Bound full decodes to one DCI 8K frame, independent of compressed file size.
+  static let maximumPixels = 8192 * 4320
   static func source(_ data: Data) throws -> CGImageSource {
     guard
       let source = CGImageSourceCreateWithData(
@@ -21,7 +22,7 @@ struct Clip: Sendable, Equatable {
       let height = properties[kCGImagePropertyPixelHeight] as? Int,
       width > 0, height > 0
     else { throw CaptureError.render }
-    guard width <= (8192 * 4320) / height else { throw ClipboardError.tooLarge }
+    guard width <= Self.maximumPixels / height else { throw ClipboardError.tooLarge }
     return source
   }
 

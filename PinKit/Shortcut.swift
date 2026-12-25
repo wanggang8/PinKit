@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum Command: String, CaseIterable {
-  case capture, pin, history, ocr, color, json
+  case capture, scroll, pin, history, ocr, color, json
 
   var preferenceKey: String { rawValue + "Key" }
 
@@ -19,6 +19,7 @@ enum Command: String, CaseIterable {
   var name: String {
     switch self {
     case .capture: tr("区域截图")
+    case .scroll: tr("滚动截图")
     case .pin: tr("贴图")
     case .history: tr("历史")
     case .ocr: tr("识别文字")
@@ -30,6 +31,7 @@ enum Command: String, CaseIterable {
   var symbol: String {
     switch self {
     case .capture: "viewfinder"
+    case .scroll: "arrow.up.and.down.square"
     case .pin: "pin"
     case .history: "clock.arrow.circlepath"
     case .ocr: "text.viewfinder"

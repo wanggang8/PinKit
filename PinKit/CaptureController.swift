@@ -76,7 +76,48 @@ final class CaptureController {
     panels.first { $0.canvas.editor.selection != nil }?.canvas
   }
 
-  enum Purpose { case capture, color, ocr }
+  enum Purpose { case capture, color, ocr, scroll }
+  private(set) var scrolling: ScrollCapture?
+  var scrollSource: ScrollCapture.Source = ScrollCapture.source
+
+  private func beginScroll(_ view: CaptureView) {
+    guard scrolling == nil, task == nil, !view.busy, !view.longImage,
+      let selection = view.editor.selection, let area = view.selectionInScreen,
+      let screen = view.window?.screen
+    else { return }
+    guard !view.hasEdits else {
+      notice.show(tr("请在标注前开始滚动截图"), near: view)
+      return
+    }
+    let display = view.frameImage.display
+    let rect = selection.rect
+    guard display.bounds == view.window?.frame else {
+      notice.show(CaptureError.displayChanged.localizedDescription, near: view)
+      return
+    }
+    let session = ScrollCapture(area: area, screen: screen.visibleFrame)
+    scrolling = session
+    for panel in panels { panel.close() }
+    panels.removeAll()
+    pins.hidden = true
+    notice.dismiss()
+    session.onFinish = { [weak self, weak session] result in
+      guard let self, let session, self.scrolling === session else { return }
+      session.close()
+      self.scrolling = nil
+      switch result {
+      case .success(let image):
+        self.present([FrozenDisplay(display: display, image: image)], purpose: .capture)
+        self.panels.first?.canvas.selectLongImage()
+      case .failure(let error):
+        self.finish()
+        self.report(error)
+      case nil:
+        self.finish()
+      }
+    }
+    session.start(display: display, rect: rect, source: scrollSource)
+  }
 
   func cancelRecognition() {
     guard recognition != nil else { return }
@@ -90,10 +131,14 @@ final class CaptureController {
   }
 
   func start(_ purpose: Purpose = .capture) {
-    guard task == nil, NSApp.modalWindow == nil else { return }
+    guard scrolling == nil, task == nil, NSApp.modalWindow == nil else { return }
     cancelRecognition()
     if let canvas = activeCanvas {
       if canvas.picking && purpose != .color { completeColor(nil) }
+      if purpose == .scroll && !canvas.longImage {
+        beginScroll(canvas)
+        return
+      }
       if purpose == .ocr {
         canvas.recognizeSelection()
         return
@@ -160,15 +205,21 @@ final class CaptureController {
         guard let panel else { return }
         self?.recognize(panel.canvas, selection: selection, closeOnSuccess: false)
       }
+      panel.canvas.onScroll = { [weak self, weak panel] in
+        if let panel { self?.beginScroll(panel.canvas) }
+      }
       panel.canvas.onSelection = { [weak self, weak panel] in
         guard let self, let panel else { return }
         for other in panels where other !== panel { other.close() }
         panels = [panel]
         pins.hidden = false
-        if panel.canvas.purpose == .ocr, let selection = panel.canvas.editor.selection {
+        if panel.canvas.purpose == .scroll {
+          panel.canvas.purpose = .capture
+          beginScroll(panel.canvas)
+        } else if panel.canvas.purpose == .ocr, let selection = panel.canvas.editor.selection {
           panel.canvas.purpose = .capture
           recognize(panel.canvas, selection: selection, closeOnSuccess: true)
-        } else if settings.quick {
+        } else if settings.quick && !panel.canvas.longImage {
           panel.canvas.output(.copy)
         }
       }
@@ -277,6 +328,10 @@ final class CaptureController {
   }
 
   func displaysChanged() {
+    if let scrolling {
+      scrolling.interrupt(CaptureError.displayChanged)
+      return
+    }
     guard !panels.isEmpty || task != nil else { return }
     guard let view = activeCanvas, let window = view.window else {
       finish()
@@ -295,6 +350,8 @@ final class CaptureController {
   }
 
   func finish() {
+    scrolling?.close()
+    scrolling = nil
     cancelRecognition()
     pins.capturing = false
     pins.hidden = false

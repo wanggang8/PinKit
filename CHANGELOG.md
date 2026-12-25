@@ -1,5 +1,15 @@
 # 更新记录 · Changelog
 
+## 0.3.12 · 未发布 / Unreleased
+
+- 新增手动滚动截图。选区内向上或向下滚动，实时预览，完成后可滚动查看并标注长图。
+- 可在「通用与快捷键」开启登录时自动启动。保留原来的两个默认快捷键。
+- 历史搜索框的叉号只清空搜索。Esc 依次取消输入法候选、清空搜索、关闭面板。
+
+- Capture scrolling content in either vertical direction with a live preview. Review and annotate the stitched image before copying or saving.
+- Enable Launch at login in General & Shortcuts. The two default keyboard shortcuts are unchanged.
+- The History search button clears the query. Esc cancels input composition, clears the query, then closes the panel.
+
 ## [0.3.11](https://github.com/wanggang8/PinKit/releases/tag/v0.3.11) · 预览版 / Preview
 
 - 识字前实色遮盖马赛克区域。截图来源随剪贴板条目保留，历史去重使用新截图的图像数据。

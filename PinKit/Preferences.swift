@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -108,6 +109,66 @@ final class Preferences: ObservableObject {
   }
 }
 
+@MainActor
+struct LoginItem {
+  var read: () -> SMAppService.Status = { SMAppService.mainApp.status }
+  var change: (Bool) throws -> Void = { enabled in
+    if enabled {
+      try SMAppService.mainApp.register()
+    } else {
+      try SMAppService.mainApp.unregister()
+    }
+  }
+  private(set) var status: SMAppService.Status = .notRegistered
+  private(set) var failure: String?
+
+  mutating func refresh() {
+    status = read()
+    failure = nil
+  }
+
+  mutating func setEnabled(_ enabled: Bool) {
+    refresh()
+    guard status != .requiresApproval, enabled != (status == .enabled) else { return }
+    do { try change(enabled) } catch { failure = error.localizedDescription }
+    status = read()
+  }
+}
+
+private struct StartupOptions: View {
+  @ObservedObject private var language = LanguageSettings.shared
+  @Binding var quick: Bool
+  @State private var login = LoginItem()
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Toggle(
+          tr("登录时自动启动拾屏"),
+          isOn: Binding(
+            get: { login.status == .enabled }, set: { login.setEnabled($0) })
+        )
+        .disabled(login.status == .requiresApproval)
+        Spacer()
+        Toggle(tr("框选后松手即复制"), isOn: $quick)
+      }.frame(height: 20)
+      if login.status == .requiresApproval || login.failure != nil {
+        HStack {
+          Text(login.status == .requiresApproval ? tr("请在系统设置中允许登录时启动。") : login.failure ?? "")
+            .font(.callout).foregroundStyle(Color.issueText).fixedSize(
+              horizontal: false, vertical: true)
+          Button(tr("打开系统设置")) { SMAppService.openSystemSettingsLoginItems() }
+        }
+      }
+    }.padding(.horizontal, 12)
+      .onAppear { login.refresh() }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+        event in
+        if event.object is SettingsWindow { login.refresh() }
+      }
+  }
+}
+
 struct SettingsView: View {
   @ObservedObject private var language = LanguageSettings.shared
   @ObservedObject var settings: Preferences
@@ -126,7 +187,7 @@ struct SettingsView: View {
         general
       }
     }.padding(.top, 18).frame(
-      width: 484, height: settings.historyVisible ? 420 : 486, alignment: .top
+      width: 484, height: settings.historyVisible ? 420 : 542, alignment: .top
     )
     .background(Color(nsColor: .windowBackgroundColor))
   }
@@ -149,6 +210,7 @@ struct SettingsView: View {
               Text(verbatim: AppLanguage.english.label).tag(AppLanguage.english)
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
           }.padding(.horizontal, 12).frame(height: 32)
+          StartupOptions(quick: $settings.quick)
           VStack(spacing: 3) {
             ForEach(Command.allCases, id: \.self) { command in
               HStack {
@@ -194,7 +256,6 @@ struct SettingsView: View {
               : tr("点按键位可修改。打开历史不会自动开启记录。")
           )
           .font(.callout).foregroundStyle(Color.supportingText)
-          Toggle(tr("框选后松手即复制"), isOn: $settings.quick)
         }.padding(.horizontal, 3)
       }
       HStack {
