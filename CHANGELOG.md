@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.3.12 · 未发布 / Unreleased
+## [0.3.12](https://github.com/wanggang8/PinKit/releases/tag/v0.3.12) · 预览版 / Preview
 
 - 新增手动滚动截图。选区内向上或向下滚动，实时预览，完成后可滚动查看并标注长图。
 - 可在「通用与快捷键」开启登录时自动启动。保留原来的两个默认快捷键。
