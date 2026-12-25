@@ -522,3 +522,47 @@ extension GlassRenderingTests {
     try await attach(panel, "SmartPaste-ZH")
   }
 }
+
+extension GlassRenderingTests {
+  func testCaptureGuidesAndEditingStates() async throws {
+    var frame = try testFrame(width: 920, height: 530)
+    frame.windows = [CGRect(x: 100, y: 95, width: 550, height: 280)]
+    let panel = CapturePanel(frame: frame)
+    defer {
+      panel.close()
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    let view = panel.canvas
+    let point = CGPoint(x: 450, y: 259)
+    func event(_ type: NSEvent.EventType, _ p: CGPoint) throws -> NSEvent {
+      try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: view.convert(p, to: nil),
+          modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+    for language in [AppLanguage.chinese, .english] {
+      LanguageSettings.shared.apply(language)
+      panel.appearance = NSAppearance(named: language == .english ? .darkAqua : .aqua)
+      view.purpose = .color
+      view.mouseMoved(with: try event(.mouseMoved, point))
+      try await attach(panel, "Loupe-" + language.rawValue)
+      view.purpose = .capture
+      view.mouseMoved(with: try event(.mouseMoved, point))
+      try await attach(panel, "WindowGuide-" + language.rawValue)
+      XCTAssertNil(view.editor.selection)
+    }
+    view.mouseDown(with: try event(.leftMouseDown, point))
+    view.mouseUp(with: try event(.leftMouseUp, point))
+    XCTAssertEqual(view.editor.selection?.rect, frame.windows.first)
+    let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    bar.send(.tool(.arrow))
+    view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 205, y: 170)))
+    view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 450, y: 240)))
+    bar.send(.tool(.move))
+    view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 205, y: 170)))
+    view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 205, y: 170)))
+    try await attach(panel, "EditMark")
+    XCTAssertEqual(view.editor.selection?.marks.count, 1)
+  }
+}

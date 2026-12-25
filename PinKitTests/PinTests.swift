@@ -217,3 +217,208 @@ extension PinTests {
     XCTAssertTrue(board.windows.allSatisfy(\.isVisible))
   }
 }
+
+extension PinTests {
+  func testCompactPinProvidesActionsAndUnlockEvenAtScreenEdge() throws {
+    let pins = PinBoard(clipboard: Clipboard(TestBoard()))
+    defer { for pin in pins.windows { pin.close() } }
+    try pins.pin(sampleClip(width: 24))
+    let pin = try XCTUnwrap(pins.windows.first)
+    pin.showControls(true)
+    XCTAssertTrue(pin.controlSurface.isHidden)
+    let panel = try XCTUnwrap(pin.childWindows?.first)
+    XCTAssertTrue(panel.isVisible)
+    let button = try XCTUnwrap((panel.contentView as? ToolbarSurface)?.controls as? NSButton)
+    XCTAssertEqual(button.accessibilityLabel(), tr("更多操作"))
+    let menu = try XCTUnwrap(button.menu)
+    let area = try XCTUnwrap(pin.screen?.visibleFrame)
+    pin.setFrameOrigin(NSPoint(x: area.maxX - pin.frame.width, y: area.maxY - pin.frame.height))
+    pins.reposition()
+    XCTAssertTrue(area.contains(panel.frame))
+    XCTAssertFalse(pin.frame.intersects(panel.frame))
+    pin.resize(to: 0.5, anchor: .zero)
+    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("恢复原始大小") }))
+    XCTAssertEqual(pin.zoom, 1)
+    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("锁定并穿透") }))
+    XCTAssertTrue(pin.ignoresMouseEvents)
+    XCTAssertFalse(panel.ignoresMouseEvents)
+    pin.setFrameOrigin(NSPoint(x: area.maxX + 50_000, y: area.maxY + 50_000))
+    pins.reposition()
+    let restoredArea = try XCTUnwrap(pin.screen?.visibleFrame)
+    XCTAssertTrue(restoredArea.contains(pin.frame))
+    XCTAssertTrue(restoredArea.contains(panel.frame))
+    XCTAssertEqual(button.accessibilityLabel(), tr("解锁贴图"))
+    button.performClick(nil)
+    XCTAssertFalse(pin.ignoresMouseEvents)
+    XCTAssertEqual(button.accessibilityLabel(), tr("更多操作"))
+  }
+}
+
+extension PinTests {
+  func testUserVisibilitySurvivesCaptureAndUnlockAll() throws {
+    let pins = PinBoard(clipboard: Clipboard(TestBoard()))
+    defer { for pin in pins.windows { pin.close() } }
+    try pins.pin(sampleClip(width: 950))
+    let pin = try XCTUnwrap(pins.windows.first)
+    pin.showControls(true)
+    let lock = try XCTUnwrap(
+      pin.controlSurface.controls.subviews.compactMap { $0 as? NSButton }.first {
+        $0.toolTip == tr("锁定并穿透")
+      })
+    lock.performClick(nil)
+    XCTAssertTrue(pin.ignoresMouseEvents)
+    XCTAssertFalse(pin.canBecomeKey)
+    XCTAssertTrue(pin.controlSurface.isHidden)
+    let unlock = try XCTUnwrap(pin.childWindows?.first)
+    XCTAssertTrue(unlock.isVisible)
+    pins.capturing = true
+    XCTAssertEqual(unlock.level, .pinKitCaptureReference)
+    pins.userHidden = true
+    XCTAssertFalse(pin.isVisible)
+    XCTAssertFalse(unlock.isVisible)
+    pins.hidden = true
+    pins.capturing = false
+    pins.hidden = false
+    XCTAssertFalse(pin.isVisible)
+    XCTAssertFalse(unlock.isVisible)
+    try pins.pin(sampleClip(width: 40))
+    let small = try XCTUnwrap(pins.windows.last)
+    XCTAssertFalse(small.isVisible)
+    let compact = try XCTUnwrap(small.childWindows?.first)
+    XCTAssertFalse(compact.isVisible)
+    pins.hidden = true
+    pins.userHidden = false
+    XCTAssertFalse(pin.isVisible)
+    XCTAssertFalse(small.isVisible)
+    pins.hidden = false
+    XCTAssertTrue(pin.isVisible)
+    XCTAssertTrue(unlock.isVisible)
+    XCTAssertTrue(compact.isVisible)
+    XCTAssertEqual(unlock.level, .pinKitReference)
+    XCTAssertTrue(pin.ignoresMouseEvents)
+    pins.userHidden = true
+    pins.unlockAll()
+    XCTAssertFalse(pin.isVisible)
+    XCTAssertFalse(pin.ignoresMouseEvents)
+    XCTAssertTrue(pin.canBecomeKey)
+    XCTAssertFalse(unlock.isVisible)
+    XCTAssertNil(unlock.parent)
+    pins.userHidden = false
+    XCTAssertTrue(pin.isVisible)
+    XCTAssertTrue(compact.isVisible)
+    small.close()
+    XCTAssertFalse(compact.isVisible)
+    XCTAssertNil(compact.parent)
+  }
+
+  func testRecognitionAndDragUseOriginalProtectedImage() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let pins = PinBoard(clipboard: Clipboard(board))
+    defer { for pin in pins.windows { pin.close() } }
+    try pins.clipboard.copy(.text("unchanged"))
+    let revision = board.changeCount
+    var image = try sampleClip(kind: .image)
+    image.canRecord = false
+    try pins.pin(image)
+    let pin = try XCTUnwrap(pins.windows.first)
+    pin.adjustOpacity(-0.6)
+    pin.resize(to: 0.6, anchor: .zero)
+    var received: Clip?
+    pins.onRecognize = { received = $0 }
+    let picture = try XCTUnwrap(pin.contentView?.subviews.first { $0 is NSImageView })
+    let menu = try XCTUnwrap(picture.menu)
+    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("识别文字") }))
+    XCTAssertEqual(received, image)
+    let destination = NSPasteboard.withUniqueName()
+    defer { destination.releaseGlobally() }
+    let payload = try pin.dragPayload()
+    XCTAssertTrue(destination.writeObjects([payload]))
+    XCTAssertEqual(destination.data(forType: .png), image.data)
+    let dropped = try XCTUnwrap(NSImage(pasteboard: destination)?.representations.first)
+    XCTAssertEqual(dropped.pixelsWide, 600)
+    XCTAssertEqual(dropped.pixelsHigh, 400)
+    XCTAssertNotNil(destination.data(forType: .init("org.nspasteboard.ConcealedType")))
+    XCTAssertEqual(board.changeCount, revision)
+    XCTAssertEqual(board.string(forType: .string), "unchanged")
+  }
+
+  func testLockedPinPassesWindowServerHitToUnderlyingPanel() async throws {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    try XCTSkipIf(
+      session?["CGSSessionScreenIsLocked"] as? Bool == true
+        || CGDisplayIsAsleep(CGMainDisplayID()) != 0, "Requires an unlocked display.")
+    let pins = PinBoard(clipboard: Clipboard(TestBoard()))
+    let target = NSPanel(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    defer {
+      for pin in pins.windows { pin.close() }
+      target.close()
+    }
+    try pins.pin(sampleClip(width: 900))
+    let pin = try XCTUnwrap(pins.windows.first)
+    let area = try XCTUnwrap(pin.screen?.visibleFrame)
+    pin.setFrameOrigin(NSPoint(x: area.minX + 16, y: area.minY + 24))
+    pins.capturing = true
+    target.setFrame(pin.frame, display: true)
+    target.level = .pinKitCapture
+    target.hidesOnDeactivate = false
+    target.orderFrontRegardless()
+    pin.orderFrontRegardless()
+    let center = NSPoint(x: pin.frame.midX, y: pin.frame.midY)
+    func expectHit(_ window: NSWindow, at point: NSPoint, line: UInt = #line) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) != window.windowNumber,
+        ContinuousClock.now < deadline
+      {
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      XCTAssertEqual(
+        NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0), window.windowNumber,
+        line: line)
+    }
+    try await expectHit(pin, at: center)
+    let menu = try XCTUnwrap(pin.contentView?.subviews.first { $0 is NSImageView }?.menu)
+    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("锁定并穿透") }))
+    let unlock = try XCTUnwrap(pin.childWindows?.first)
+    try await expectHit(target, at: center)
+    try await expectHit(unlock, at: NSPoint(x: unlock.frame.midX, y: unlock.frame.midY))
+    pins.unlockAll()
+    try await expectHit(pin, at: center)
+  }
+}
+
+extension PinTests {
+  @MainActor func testLargePinPreviewsAtScreenResolutionAndRestoresOriginalPixels() throws {
+    let original = try testFrame(width: 3840, height: 2160).image
+    let clip = Clip(kind: .capture, data: try Renderer.encodePNG(original))
+    let board = TestBoard()
+    let screen = try XCTUnwrap(NSScreen.screens.max(by: { $0.frame.width < $1.frame.width }))
+    let window = try PinWindow(clip: clip, screen: screen, offset: 0, clipboard: Clipboard(board))
+    defer { window.close() }
+    let picture = try XCTUnwrap(
+      window.contentView?.subviews.compactMap { $0 as? NSImageView }.first)
+    let preview = try XCTUnwrap(picture.image?.representations.first)
+    XCTAssertLessThanOrEqual(preview.pixelsWide, 1280)
+    XCTAssertLessThanOrEqual(preview.pixelsHigh, 720)
+    XCTAssertEqual(window.frame.width / window.frame.height, 16.0 / 9, accuracy: 0.02)
+    XCTAssertTrue(window.title.contains("3840"))
+    XCTAssertEqual(try window.dragPayload().data(forType: .png), clip.data)
+    window.copyPin()
+    XCTAssertEqual(board.items.first?.data(forType: .png), clip.data)
+    let initial = window.zoom
+    window.resize(to: initial * 0.8, anchor: .zero)
+    XCTAssertLessThan(window.zoom, initial)
+    window.restore()
+    XCTAssertEqual(window.zoom, 1, accuracy: 0.001)
+    let full = try XCTUnwrap(picture.image?.representations.first)
+    XCTAssertEqual(full.pixelsWide, 3840)
+    XCTAssertEqual(full.pixelsHigh, 2160)
+    let cg = try XCTUnwrap(picture.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    for point in [CGPoint(x: 1919, y: 1079), CGPoint(x: 1920, y: 1080), CGPoint(x: 0, y: 2159)] {
+      XCTAssertEqual(try ColorSampler.hex(cg, at: point), try ColorSampler.hex(original, at: point))
+    }
+    XCTAssertEqual(try window.dragPayload().data(forType: .png), clip.data)
+  }
+}

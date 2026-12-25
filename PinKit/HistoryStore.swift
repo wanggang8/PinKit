@@ -7,6 +7,7 @@ struct HistoryRow: Identifiable, Sendable {
   let id: String
   let kind: Clip.Kind
   let preview: String
+  let truncated: Bool
   let created: Date
   var title: String {
     switch kind {
@@ -179,7 +180,7 @@ actor HistoryStore {
     try open().execute(
       """
       SELECT id, kind, created, updated, star, width, height,
-       CASE WHEN kind=0 THEN substr(CAST(payload AS TEXT),1,4096) END
+       CASE WHEN kind=0 THEN substr(CAST(payload AS TEXT),1,4096) END, length(payload)
       FROM clips ORDER BY updated DESC,rowid DESC LIMIT ?
       """, [.number(maxCount)]
     ) { s in
@@ -191,6 +192,7 @@ actor HistoryStore {
       rows.append(
         HistoryRow(
           id: String(cString: sqlite3_column_text(s, 0)), kind: kind, preview: preview,
+          truncated: kind == .text && sqlite3_column_int(s, 8) > preview.utf8.count,
           created: created,
           updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 3)),
           width: Int(sqlite3_column_int(s, 5)), height: Int(sqlite3_column_int(s, 6)),
@@ -337,8 +339,10 @@ actor HistoryStore {
   func remove(_ row: HistoryRow) throws -> Entry {
     let db = try open()
     return try db.transaction {
+      try Task.checkCancellation()
       let saved = try entry(row.id)
       try db.execute("DELETE FROM clips WHERE id=?", [.string(row.id)])
+      try Task.checkCancellation()
       return saved
     }
   }
@@ -357,5 +361,7 @@ actor HistoryStore {
     }
   }
 
-  func clear() throws { try open().execute("DELETE FROM clips") }
+  func clear(keepingStars: Bool = false) throws {
+    try open().execute(keepingStars ? "DELETE FROM clips WHERE star=0" : "DELETE FROM clips")
+  }
 }

@@ -99,11 +99,32 @@ struct Selection: Equatable {
     }
   }
 
-  mutating func add(_ mark: Annotation) {
+  private func localMark(_ mark: Annotation) -> Annotation {
     var local = mark
     local.offset.x -= translation.x
     local.offset.y -= translation.y
-    annotations.append(local)
+    return local
+  }
+
+  mutating func add(_ mark: Annotation) {
+    annotations.append(localMark(mark))
+  }
+
+  mutating func replace(_ index: Int, with mark: Annotation) {
+    annotations[index] = localMark(mark)
+  }
+
+  mutating func remove(_ index: Int) {
+    annotations.remove(at: index)
+  }
+
+  func annotation(at point: CGPoint, tolerance: CGFloat) -> Int? {
+    guard rect.contains(point) else { return nil }
+    let order = marks.indices.reversed()
+    return order.first {
+      marks[$0].tool == .solid && marks[$0].contains(point, tolerance: tolerance)
+    }
+      ?? order.first { marks[$0].contains(point, tolerance: tolerance) }
   }
 
   init?(_ rect: CGRect) {

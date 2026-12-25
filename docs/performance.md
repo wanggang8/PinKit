@@ -148,3 +148,44 @@ Apple M4 Pro、macOS 27.3。本机签名 Release 构建保留两个默认快捷�
 完整回归 162 项通过，零失败、零跳过。核心测试单独执行 70 项通过，期间出现一次线程优先级等待警告。主程序与识字程序均启用强化运行时，仅识字程序启用 App Sandbox。智能粘贴的真实快捷键测试使用「文本编辑」，详见[验收记录](smart-paste.md)。
 
 On an Apple M4 Pro running macOS 27.3, the locally signed Release build used both default shortcuts with history and Smart Paste off. After 30 seconds of warm-up, seven samples over two minutes measured 13.98–14.14 MB of physical memory. Reported CPU time increased by 0.01 seconds. Package idle wakeups did not increase. This run did not measure active use. All 162 tests passed without skips. The separate 70-test core suite passed with a priority inversion warning. Cross-app Smart Paste was verified in TextEdit only.
+
+## 0.4.0 开发构建 · 2026-12-25
+
+本机 Apple M4 Pro，macOS 27.3。以下各场景各一轮，反映当次负载。它们使用开发过程中的隔离快照，不能当作最终 DMG 的性能保证或版本间提速结论。
+
+- 默认待机。隔离 Release 进程保留两组默认快捷键，跳过首次提示，历史与智能粘贴关闭。预热 30 秒，每 20 秒一次，共 7 次。proc_pid_rusage 物理内存 13.29 至 13.45 MB，中位数 13.39 MB，包空闲唤醒增量 0。目标 15 MB 以内。
+- 长文本搜索。在内存库写入 100 条正文超过 5000 字的合成文字，查询不同尾部标识 100 次，100 次得到唯一正确条目。模型收到查询到结果可用的中位数 27.50 ms，P95 为 28.13 ms，最大 29.17 ms。包含异步读取与匹配，不含窗口绘制。目标低于 100 ms。
+- 跨进程复制。两个进程使用具名剪贴板，依靠实际定时器，不在每次写入后主动触发检查。每组 10 次，间隔 1500、650、100 ms 分别捕获 10、10、2 条。暂停项未补录。基线同样间隔记录 10、6、1 条。写入相位和系统调度影响结果。未测启用外部记录后的长期能耗。
+- 图片。30 次 3840 × 2160 PNG 复制、读取与像素回比全部通过。上述两项与搜索使用 Checks/run-probe.sh。
+- 压力。沿用 Checks/StressProbe.swift。100 张 4K 图、3 个贴图、100 次预览、3 次识字与 3 次取消。每约 10 ms 采样主进程与直接子进程，5711 个样本中 55 个包含子进程。合计采样峰值 319.38 MB，其中主进程 157.24 MB，识字进程 162.14 MB，超过 250 MB 挑战目标。关闭 60 秒后主进程 52.79 MB，窗口残留 0，低于 60 MB 目标。采样可能错过短峰值。另测贴图按需解码原型，采样峰值 417.66 MB，未纳入构建。
+
+Development snapshots only, one run per scenario. Idle footprint was 13.29 to 13.45 MB. All 100 long-text lookups returned the correct result, with model latency of 28.13 ms at P95. At a 100 ms copy interval only two of ten external copies were recorded. Combined sampled peak memory reached 319.38 MB during OCR, above the 250 MB stretch goal. Host memory was 52.79 MB after 60 seconds. These runs do not establish a speedup.
+
+## 0.4.0 构建 21 补测
+
+开启其他应用记录后，普通模式每 0.5 秒检查一次。发现允许记录的外部变化后，在 0.8 秒内按约 65 ms 检查。可选的高速模式保持约 65 ms 间隔，默认关闭。暂停、睡眠或不允许观察时停表。此机制只能取得检查时仍在剪贴板里的内容。
+
+- 运行 Checks/run-probe.sh。独立写进程每组写 10 条，间隔 100 ms，两种模式相间执行各 5 组。普通模式每组取得 6 条，高速模式每组按序取得 10 条。前一版试验中普通模式也出现过每组只取得 5 条。不同启动相位、系统调度和图片处理时间都会影响漏记率。1500 ms 及 650 ms 各一组，普通模式均为 10 条。100 次长文本检索全部命中，模型 P95 为 26.02 ms。
+- 同一 4K 压力工作负载下，分别试了禁用图片缓存、灰度识字和直接绘制贴图。单轮峰值依次约 317、305、420 MB。均未达到 250 MB，未采用这些原型。灰度化还可能丢失彩色文字信息。
+- 贴图和历史识字改为先检查图片类型、像素上限和帧数，普通单帧 PNG 直接交给本机识字进程。框选内容仍须裁剪并处理遮挡。运行 Checks/run-workload.sh stress-clip 复测前者。进程与子进程合计采样峰值为 318.72 MB，主进程 155.34 MB，识字进程 163.38 MB。关闭 60 秒后主进程 49.82 MB，无残留窗口。此轮锁屏，不作为解锁后的性能对比。此优化减少编码步骤，没有证据表明峰值显著降低。
+
+Build 21 added opt-in rapid clipboard monitoring. Five alternating groups of ten copies, 100 ms apart, recorded six per group in normal mode and ten per group in rapid mode. Polling can still miss overwritten content. A single locked-screen run with original PNG input reached a combined sampled peak of 318.72 MB. Host footprint after 60 seconds was 49.82 MB.
+
+高速模式的开销另用隔离进程和具名剪贴板测量。每次切换后写一条，等 1.7 秒再采集 10 秒的进程 CPU 时间。普通模式两次为 3.91 和 3.89 ms，高速模式为 19.22 和 19.17 ms。关闭与暂停各一次，分别为 0.42 和 0.44 ms，未增加记录。只用于说明轮询有代价，不代表实际整机续航或长时间平均用量。
+
+## 0.4.0 构建 22 大图贴图
+
+同一台 Mac 交替跑五轮旧版与新版开发快照。每轮均使用优化编译，写入 100 张合成 4K 图，保持 3 张贴图，浏览 100 条历史，执行 3 次识字和 3 次取消，检查结果和窗口释放。每约 10 ms 采集主进程与直接子进程的物理内存之和，报告每轮合计峰值，单位为十进制 MB。采样可能错过短峰。
+
+| 显示方式 | 五轮合计峰值（MB） | 中位数（MB） |
+| --- | --- | --- |
+| 原尺寸打开 | 320.98、320.75、322.64、319.70、321.18 | 320.98 |
+| 按预览尺寸打开 | 244.17、241.70、241.88、240.26、248.10 | 241.88 |
+
+只缩小窗口仍测到约 319 MB。改为按预览尺寸解码，4K 图初始显示 1280 × 720 像素。五轮均低于 250 MB，识字模型与输入图像没有降采样。缩放超过预览尺寸时加载原始像素。此结果不适用于把三张图全部放大后的场景。原始数据留在 Clip 中，单测核对复制与拖放字节、还原后 3840 × 2160 的尺寸和分界像素。
+
+交替实验仅比较工作负载峰值，将结束等待缩短为 1 秒。另跑完整 60 秒冷却，合计峰值 241.96 MB，关闭 60 秒后主进程 49.91 MB，贴图和历史窗口残留 0。运行 Checks/run-workload.sh stress 可复测，Checks/Footprint.c 只在压力测试期间运行。原始日志位于本地 build/closeout/paired.log 及 candidate 目录。
+
+Five alternating pairs on the same Mac measured median combined peaks of 320.98 MB with full-size pins and 241.88 MB with initial previews. OCR still receives the original selection. Zooming in loads the original pixels. The figures apply only to this workload at the default display size.
+
+最后用构建 22 源码执行 Checks/run-workload.sh stress，采样 6218 次，55 次含识字进程。最高一次主进程 77.19 MB，识字进程 161.73 MB，按字节相加为 238.91 MB。结束 60 秒后主进程 47.60 MB，残留窗口为零。此轮为单独回验，不计入前述五对数据。日志保存在本机 build/closeout/final-stress.log。

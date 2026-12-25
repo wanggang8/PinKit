@@ -72,6 +72,13 @@ import XCTest
     let text = try await TextRecognizer().recognize(
       image, rect: CGRect(x: 0, y: 0, width: 780, height: 180))
     XCTAssertTrue(text.contains("2026"), text)
+    let clip = Clip(kind: .image, data: try Renderer.encodePNG(image))
+    let fromPNG = try await TextRecognizer().recognize(clip)
+    XCTAssertEqual(fromPNG, text)
+    do {
+      _ = try await TextRecognizer().recognize(Clip(kind: .image, data: Data([0])))
+      XCTFail("Invalid image accepted")
+    } catch CaptureError.render {}
   }
 
   func testHistoryWindowAndToolRendering() async throws {

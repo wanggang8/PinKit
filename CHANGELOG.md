@@ -1,5 +1,16 @@
 # 更新记录 · Changelog
 
+## 0.4.0 · 未发布 / Unreleased
+
+- 大图贴出时按预览尺寸解码，放大后读取原图。Chrome 智能粘贴只写入已验证的空文本框。修复历史搜索框关闭时触发的自动文字检查。
+- 新增键盘选窗和工具栏焦点提示。外部复制记录支持可选高速检测。贴图和历史中的单帧 PNG 可直接交给识字进程。
+- 手动滚动将焦点交还原应用，控件可以拖动，固定栏参与拼接检查。窗口点选、重复选区、标注编辑、实色遮挡、精确取色和快速保存可直接从截图流程使用。
+- 历史支持全文检索、命中定位和保留收藏清理。贴图支持穿透与拖出。识字可以整理和恢复，JSON 支持压缩和语法错误定位。
+- Large pins open as previews and load the original on zoom. Smart Paste supports verified empty Chrome fields. Closing History no longer schedules text checks for a query.
+- Use the keyboard to select a window or focus the toolbar. Enable faster monitoring for rapid copies. Pinned and saved single-frame PNGs go directly to the OCR helper.
+- Manual scrolling returns focus to the original app. Move the controls, select a window, repeat an area, edit individual marks, redact, sample pixels and save directly to a folder.
+- Search full history text and clear unstarred items. Lock pins for click-through or drag them into another app. Clean up OCR results, minify JSON and find syntax errors.
+
 ## [0.3.13](https://github.com/wanggang8/PinKit/releases/tag/v0.3.13) · 预览版 / Preview
 
 - 主程序使用强化运行时，不启用 App Sandbox。识字进程独立沙盒。新建偏好与历史，不迁移旧版数据。修正文本编辑中可写文本域缺少 AXEnabled 时的误判。

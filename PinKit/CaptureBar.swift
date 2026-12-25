@@ -45,6 +45,18 @@ private final class ToolButton: NSButton {
     image?.accessibilityDescription = toolTip
     setAccessibilityLabel(toolTip)
   }
+  override var acceptsFirstResponder: Bool { isEnabled }
+  override func keyDown(with event: NSEvent) {
+    if let bar = superview as? CaptureBar, bar.navigate(event, from: self) { return }
+    if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space].contains(Int(event.keyCode)),
+      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    {
+      if !event.isARepeat { performClick(nil) }
+      return
+    }
+    super.keyDown(with: event)
+  }
+
   @objc private func pressed() { perform() }
   override func mouseEntered(with event: NSEvent) {
     hovering = true
@@ -107,6 +119,8 @@ final class CaptureBar: NSView {
   enum Command {
     case tool(Tool)
     case ink(Ink)
+    case size(CGFloat)
+    case delete, editText
     case undo, redo, ocr, scroll, pin, save, copy, cancel
   }
 
@@ -116,6 +130,8 @@ final class CaptureBar: NSView {
   private var start: NSPoint?
   private var initial = NSPoint.zero
   private var didMove = false
+  private var currentTool: Tool = .move
+  private var selectedTool: Tool?
   private var tools: [Tool: ToolButton] = [:]
   private var scrollButton: ToolButton!
   private var undoButton: ToolButton!
@@ -136,8 +152,10 @@ final class CaptureBar: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 46))
     NotificationCenter.default.addObserver(
       self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.toolbar)
     focusRingType = .exterior
-    for tool in Tool.allCases {
+    for tool in Tool.allCases where !Tool.additional.contains(tool) {
       tools[tool] = add(tool.symbol, tool.rawValue, .tool(tool))
     }
     swatch = ToolButton("circle.fill", title: "标注颜色") { [weak self] in self?.chooseInk() }
@@ -228,7 +246,18 @@ final class CaptureBar: NSView {
     nextX += 14
   }
 
-  func update(_ tool: Tool, ink: Ink, editor: Editor, canScroll: Bool = true) {
+  func update(_ tool: Tool, ink: Ink, editor: Editor, canScroll: Bool = true, selected: Tool? = nil)
+  {
+    currentTool = tool
+    selectedTool = selected
+    let extra = Tool.additional.contains(tool)
+    moreButton.selected = extra
+    moreButton.setAccessibilityValue(extra ? 1 : 0)
+    let title = extra ? tr(tool.rawValue) : tr("更多操作")
+    moreButton.image = NSImage(
+      systemSymbolName: extra ? tool.symbol : "ellipsis", accessibilityDescription: title)
+    moreButton.toolTip = title
+    moreButton.setAccessibilityLabel(title)
     scrollButton.isEnabled = canScroll
     for (t, button) in tools {
       button.selected = tool == t
@@ -245,11 +274,62 @@ final class CaptureBar: NSView {
   }
 
   private func showMore() {
-    moreMenu()?.popUp(
+    let menu = moreMenu() ?? NSMenu()
+    if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+    for tool in Tool.additional.reversed() {
+      let item = menu.insertItem(
+        withTitle: tr(tool.rawValue), action: #selector(changeTool(_:)), keyEquivalent: "", at: 0)
+      item.target = self
+      item.representedObject = tool
+      item.image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil)
+      item.state = currentTool == tool ? .on : .off
+    }
+    if let selectedTool {
+      let item = menu.insertItem(withTitle: tr("编辑标注"), action: nil, keyEquivalent: "", at: 0)
+      item.submenu = editMenu(for: selectedTool)
+    }
+    menu.popUp(
       positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.minY), in: self)
   }
 
-  private func chooseInk() {
+  @objc private func changeTool(_ sender: NSMenuItem) {
+    if let tool = sender.representedObject as? Tool { send(.tool(tool)) }
+  }
+
+  func editMenu(for tool: Tool) -> NSMenu {
+    let menu = NSMenu()
+    if tool == .text {
+      menu.addItem(withTitle: tr("编辑文字"), action: #selector(editText), keyEquivalent: "").target =
+        self
+    }
+    if tool != .mosaic {
+      menu.addItem(withTitle: tr("标注颜色"), action: nil, keyEquivalent: "").submenu = inkMenu()
+    }
+    if ![Tool.solid, .number].contains(tool) {
+      let sizes = NSMenu()
+      let values =
+        tool == .text
+        ? [12, 16, 18, 24, 32, 48] : tool == .highlight ? [8, 16, 24, 32] : [1, 2, 3, 5, 8, 12]
+      for value in values {
+        let item = sizes.addItem(
+          withTitle: String(value), action: #selector(changeSize(_:)), keyEquivalent: "")
+        item.tag = value
+        item.target = self
+      }
+      menu.addItem(withTitle: tool == .text ? tr("字号") : tr("粗细"), action: nil, keyEquivalent: "")
+        .submenu = sizes
+    }
+    menu.addItem(.separator())
+    menu.addItem(withTitle: tr("删除标注"), action: #selector(deleteMark), keyEquivalent: "").target =
+      self
+    return menu
+  }
+
+  @objc private func changeSize(_ sender: NSMenuItem) { send(.size(CGFloat(sender.tag))) }
+  @objc private func deleteMark() { send(.delete) }
+  @objc private func editText() { send(.editText) }
+
+  private func inkMenu() -> NSMenu {
     let menu = NSMenu()
     for ink in Ink.allCases {
       let item = menu.addItem(
@@ -259,7 +339,12 @@ final class CaptureBar: NSView {
       item.state = color == ink ? .on : .off
       item.image = ink.swatchImage
     }
-    menu.popUp(positioning: nil, at: NSPoint(x: swatch.frame.minX, y: swatch.frame.minY), in: self)
+    return menu
+  }
+
+  private func chooseInk() {
+    inkMenu().popUp(
+      positioning: nil, at: NSPoint(x: swatch.frame.minX, y: swatch.frame.minY), in: self)
   }
 
   @objc private func changeColor(_ sender: NSMenuItem) {
@@ -275,7 +360,27 @@ final class CaptureBar: NSView {
     NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill()
   }
 
+  fileprivate func navigate(_ event: NSEvent, from current: NSView) -> Bool {
+    guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+      return false
+    }
+    switch Int(event.keyCode) {
+    case kVK_Tab:
+      let items: [NSView] =
+        [self] + subviews.compactMap { $0 as? ToolButton }.filter { $0.isEnabled && !$0.isHidden }
+      let index = items.firstIndex(of: current) ?? 0
+      let delta = event.modifierFlags.contains(.shift) ? -1 : 1
+      window?.makeFirstResponder(items[(index + delta + items.count) % items.count])
+      return true
+    case kVK_Escape:
+      window?.makeFirstResponder(superview?.superview)
+      return true
+    default: return false
+    }
+  }
+
   override func keyDown(with event: NSEvent) {
+    if navigate(event, from: self) { return }
     guard var origin = superview?.frame.origin,
       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
     else {
@@ -289,9 +394,6 @@ final class CaptureBar: NSView {
     case kVK_DownArrow: origin.y += 1
     case kVK_Space, kVK_Return:
       move(nil)
-      return
-    case kVK_Escape:
-      window?.makeFirstResponder(superview?.superview)
       return
     default:
       super.keyDown(with: event)

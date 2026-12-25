@@ -53,6 +53,18 @@ struct Shortcut: Codable, Equatable {
     storedLabel.replacingOccurrences(of: "空格", with: tr("空格"))
   }
 
+  var isSystemShortcut: Bool {
+    var entries: Unmanaged<CFArray>?
+    guard CopySymbolicHotKeys(&entries) == noErr,
+      let keys = entries?.takeRetainedValue() as? [[String: Any]]
+    else { return false }
+    return keys.contains { entry in
+      entry[kHISymbolicHotKeyEnabled as String] as? Bool == true
+        && entry[kHISymbolicHotKeyCode as String] as? UInt32 == code
+        && entry[kHISymbolicHotKeyModifiers as String] as? UInt32 == modifiers
+    }
+  }
+
   init(code: UInt16, flags: NSEvent.ModifierFlags, key: String) throws {
     let key = key.uppercased()
     let command = flags.contains(.command)
@@ -78,12 +90,13 @@ struct Shortcut: Codable, Equatable {
 }
 
 enum ShortcutError: LocalizedError {
-  case invalid, reserved
+  case invalid, reserved, systemShortcut
   case system(OSStatus)
 
   var errorDescription: String? {
     switch self {
     case .invalid: tr("请用 ⌘、⌥ 或 ⌃ 搭配字母、数字或空格。")
+    case .systemShortcut: tr("系统快捷键已使用这个组合，请换一个或在系统设置中更改。")
     case .reserved: tr("请避开常用编辑键和系统搜索快捷键。")
     case .system(let code) where code == eventHotKeyExistsErr: tr("组合键已被占用，请换一个。")
     case .system(let code): tr("系统无法更新快捷键（错误 %d）。", code)

@@ -101,6 +101,7 @@ final class ToolbarSurface: NSView {
 }
 
 private struct FloatingControls: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorSchemeContrast) private var contrast
   let radius: CGFloat
@@ -111,7 +112,12 @@ private struct FloatingControls: ViewModifier {
     if #available(macOS 26, *) {
       content
         .background(Color(nsColor: .controlBackgroundColor).opacity(opaque ? 1 : 0), in: shape)
-        .glassEffect(opaque ? .identity : .regular, in: shape)
+        .glassEffect(
+          opaque
+            ? .identity
+            : .regular.tint(
+              scheme == .dark ? Color.black.opacity(0.55) : Color.white.opacity(0.6)), in: shape
+        )
         .overlay(
           shape.stroke(.primary.opacity(contrast == .increased ? 0.65 : 0)).allowsHitTesting(false))
     } else {
@@ -127,17 +133,30 @@ private struct FloatingControls: ViewModifier {
   }
 }
 
+private struct PrimaryActionStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fontWeight(.medium)
+      .foregroundStyle(Color.white)
+      .padding(.horizontal, 12)
+      .frame(minHeight: 25)
+      .background(
+        Color(
+          red: 0.03, green: configuration.isPressed ? 0.21 : 0.32,
+          blue: configuration.isPressed ? 0.54 : 0.72),
+        in: Capsule()
+      )
+      .opacity(enabled ? 1 : 0.5)
+      .contentShape(Capsule())
+  }
+}
+
 extension View {
   func floatingControls(radius: CGFloat = 18) -> some View {
     modifier(FloatingControls(radius: radius))
   }
 
-  @ViewBuilder func primaryAction() -> some View {
-    let blue = Color(red: 0.03, green: 0.26, blue: 0.61)
-    if #available(macOS 26, *) {
-      self.buttonStyle(.glassProminent).tint(blue)
-    } else {
-      self.buttonStyle(.borderedProminent).tint(blue)
-    }
-  }
+  func primaryAction() -> some View { buttonStyle(PrimaryActionStyle()) }
 }

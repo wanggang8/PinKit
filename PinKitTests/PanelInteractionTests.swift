@@ -87,8 +87,8 @@ import XCTest
       }
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(200))
-      for answer in ["取消", "清空"] {
-        try click(window, at: CGPoint(x: 79, y: 30))
+      for answer in ["取消", "清除", "清空"] {
+        try click(window, at: CGPoint(x: answer == "清空" ? 170 : 65, y: 30))
         try await waitUntil { window.attachedSheet?.isKeyWindow == true }
         let dialog = try XCTUnwrap(window.attachedSheet)
         try press(answer, in: dialog)
@@ -96,7 +96,7 @@ import XCTest
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(window.attachedSheet)
         let rows = try await store.list()
-        if answer == "取消" {
+        if answer != "清空" {
           XCTAssertEqual(rows.map(\.id), original.map(\.id))
           XCTAssertTrue(rows.first?.star == true)
         } else {
@@ -384,15 +384,19 @@ extension PanelInteractionTests {
       XCTAssertEqual(rows.count, 3)
       let first = try XCTUnwrap(rows.first)
       panel.model.selected = rows.last?.id
+      panel.orderFrontRegardless()
+      NSApp.activate(ignoringOtherApps: true)
       panel.makeKeyAndOrderFront(nil)
-      // AppKit constrains the initial frame to the visible screen when ordering front.
-      let pointer = NSEvent.mouseLocation
-      panel.setFrameOrigin(CGPoint(x: pointer.x - 110, y: pointer.y + 146 - panel.frame.height))
-      try await Task.sleep(for: .milliseconds(300))
-      let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
-      try XCTSkipUnless(
-        CGRect(x: 18, y: panel.frame.height - 172, width: 322, height: 51).contains(point),
-        "The pointer must stay on the first row without moving the user's cursor.")
+      try await waitUntil { panel.isKeyWindow && !panel.model.loading }
+      try await waitUntil { panel.model.rowFrames.count == 3 }
+      let point = CGPoint(x: 110, y: panel.frame.height - 146)
+      panel.sendEvent(
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: .mouseMoved, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 0,
+            pressure: 0)))
       try await waitUntil { panel.model.selected == first.id }
       XCTAssertEqual(board.writes, 0)
       try key(kVK_DownArrow, "\u{F701}", in: panel)
@@ -414,6 +418,7 @@ extension PanelInteractionTests {
       panel.makeKeyAndOrderFront(nil)
       try await waitUntil { panel.firstResponder is NSTextView && !panel.model.loading }
       let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+      XCTAssertEqual(editor.enabledTextCheckingTypes, 0)
       editor.insertText("s", replacementRange: NSRange(location: NSNotFound, length: 0))
       editor.setMarkedText(
         "a", selectedRange: NSRange(location: 1, length: 0),

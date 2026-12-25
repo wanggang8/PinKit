@@ -105,7 +105,11 @@ import AppKit
         throw Failure.mismatch
       }
       let task = Task {
-        try await recognizer.recognize(image, rect: CGRect(x: 0, y: 0, width: 3840, height: 2160))
+        if CommandLine.arguments.contains("--clip") {
+          return try await recognizer.recognize(clip)
+        }
+        return try await recognizer.recognize(
+          image, rect: CGRect(x: 0, y: 0, width: 3840, height: 2160))
       }
       let cancel = i.isMultiple(of: 2)
       if cancel { task.cancel() }

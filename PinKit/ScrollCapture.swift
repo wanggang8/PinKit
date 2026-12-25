@@ -2,6 +2,10 @@ import AppKit
 @preconcurrency import ScreenCaptureKit
 import VideoToolbox
 
+private struct ScrollTargetUnavailable: LocalizedError {
+  var errorDescription: String? { tr("请切回要滚动的应用，再开始滚动截图。") }
+}
+
 private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
   let (frames, input) = AsyncThrowingStream<CGImage, Error>.makeStream(
     bufferingPolicy: .bufferingNewest(1))
@@ -37,22 +41,29 @@ final class ScrollCapture {
   typealias Source =
     @MainActor (Display, CGRect) async throws -> (SCContentFilter, SCStreamConfiguration)
 
-  static func source(display: Display, rect: CGRect) async throws -> (
+  private func applicationSource(_ display: Display, _ rect: CGRect) async throws -> (
     SCContentFilter, SCStreamConfiguration
   ) {
+    guard let target, target != .current, !target.isTerminated else {
+      throw ScrollTargetUnavailable()
+    }
     let content = try await SCShareableContent.excludingDesktopWindows(
       false, onScreenWindowsOnly: true)
     guard let screen = content.displays.first(where: { $0.displayID == display.id }),
       Display.connected.contains(display)
     else { throw CaptureError.displayChanged }
-    let own = content.applications.filter {
-      $0.processID == ProcessInfo.processInfo.processIdentifier
-    }
-    guard !own.isEmpty else { throw CaptureError.missingApplication }
-    let filter = SCContentFilter(display: screen, excludingApplications: own, exceptingWindows: [])
-    if #available(macOS 14.2, *) { filter.includeMenuBar = true }
+    guard
+      let window = content.windows.first(where: {
+        Int($0.windowID) == windowID && $0.owningApplication?.processID == target.processIdentifier
+      })
+    else { throw ScrollTargetUnavailable() }
+    let filter = SCContentFilter(display: screen, including: [window])
     let config = SCStreamConfiguration()
-    config.sourceRect = sourceRect(pixels: rect, scale: CGFloat(filter.pointPixelScale))
+    config.sourceRect = Self.sourceRect(pixels: rect, scale: CGFloat(filter.pointPixelScale))
+    let region = config.sourceRect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+    guard window.frame.insetBy(dx: -1, dy: -1).contains(region) else {
+      throw ScrollTargetUnavailable()
+    }
     config.width = Int(rect.width)
     config.height = Int(rect.height)
     return (filter, config)
@@ -63,6 +74,9 @@ final class ScrollCapture {
     pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
   }
 
+  private let target: NSRunningApplication?
+  private let center: CGPoint
+  private var windowID: Int?
   private let feed = ScrollFrames()
   private let stitcher = ScrollStitcher()
   private let overlay: ScrollOverlay
@@ -70,13 +84,53 @@ final class ScrollCapture {
   private var task: Task<Void, Never>?
   var onFinish: (Result<CGImage, Error>?) -> Void = { _ in }
 
-  init(area: CGRect, screen: CGRect) {
+  init(area: CGRect, screen: CGRect, target: NSRunningApplication? = nil) {
+    self.target = target
+    center = CGPoint(x: area.midX, y: area.midY)
     overlay = ScrollOverlay(area: area, screen: screen)
     overlay.onDone = { [weak self] in self?.complete() }
     overlay.onCancel = { [weak self] in self?.onFinish(nil) }
   }
 
-  func start(display: Display, rect: CGRect, source: @escaping Source) {
+  private func checkFocus() throws {
+    try Task.checkCancellation()
+    if let target, NSWorkspace.shared.frontmostApplication != target { throw CancellationError() }
+    if let windowID, NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) != windowID {
+      throw ScrollTargetUnavailable()
+    }
+  }
+
+  private func handOff() async throws {
+    try Task.checkCancellation()
+    guard let target, target != .current else { return }
+    let workspace = NSWorkspace.shared
+    if workspace.frontmostApplication == .current {
+      NSApp.yieldActivation(to: target)
+      guard target.activate() else { throw ScrollTargetUnavailable() }
+      let deadline = ContinuousClock.now + .seconds(1)
+      while workspace.frontmostApplication == .current || workspace.frontmostApplication == nil {
+        guard ContinuousClock.now < deadline else { throw ScrollTargetUnavailable() }
+        try await Task.sleep(for: .milliseconds(16))
+      }
+    }
+    try checkFocus()
+    workspace.notificationCenter.addObserver(
+      self, selector: #selector(targetResigned),
+      name: NSWorkspace.didDeactivateApplicationNotification, object: nil)
+  }
+
+  @objc private func targetResigned(_ notification: Notification) {
+    guard
+      let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      app == target
+    else { return }
+    interrupt(CancellationError())
+  }
+
+  func start(display: Display, rect: CGRect, source: Source? = nil) {
+    if source == nil {
+      windowID = NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0)
+    }
     overlay.show()
     task = Task {
       do {
@@ -85,8 +139,9 @@ final class ScrollCapture {
         else {
           throw ClipboardError.tooLarge
         }
-        let (filter, config) = try await source(display, rect)
-        try Task.checkCancellation()
+        try await handOff()
+        let (filter, config) = try await (source ?? applicationSource)(display, rect)
+        try checkFocus()
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
         config.pixelFormat = kCVPixelFormatType_32BGRA
@@ -98,7 +153,7 @@ final class ScrollCapture {
         try await stream.startCapture()
         do {
           for try await image in feed.frames {
-            try Task.checkCancellation()
+            try checkFocus()
             guard image.width == Int(rect.width), image.height == Int(rect.height) else {
               throw CaptureError.displayChanged
             }
@@ -116,7 +171,7 @@ final class ScrollCapture {
       } catch {
         guard !Task.isCancelled else { return }
         if !overlay.hasFrame {
-          onFinish(.failure(error))
+          onFinish(error is CancellationError ? nil : .failure(error))
           return
         }
         overlay.interrupted(error)
@@ -149,6 +204,7 @@ final class ScrollCapture {
   }
 
   func close() {
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
     onFinish = { _ in }
     task?.cancel()
     feed.input.finish()

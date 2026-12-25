@@ -19,6 +19,8 @@ struct Display: Equatable {
 struct FrozenDisplay {
   let display: Display
   let image: CGImage
+  var windows: [CGRect] = []
+  var canRecord = true
 }
 
 enum CaptureError: LocalizedError {
@@ -85,6 +87,13 @@ final class ScreenCapture {
     {
       throw CaptureError.missingApplication
     }
+    let windows = content.windows.compactMap { window -> CGRect? in
+      guard window.isOnScreen, window.windowLayer == 0,
+        let owner = window.owningApplication,
+        owner.processID != ProcessInfo.processInfo.processIdentifier
+      else { return nil }
+      return window.frame
+    }
     var frames: [FrozenDisplay] = []
     for screen in screens {
       try Task.checkCancellation()
@@ -103,7 +112,10 @@ final class ScreenCapture {
       config.colorSpaceName = CGColorSpace.sRGB
       let image = try await SCScreenshotManager.captureImage(
         contentFilter: filter, configuration: config)
-      frames.append(FrozenDisplay(display: screen, image: image))
+      let regions = FrozenDisplay.regions(
+        windows, screen: CGDisplayBounds(screen.id),
+        pixels: CGSize(width: image.width, height: image.height))
+      frames.append(FrozenDisplay(display: screen, image: image, windows: regions))
     }
     guard !frames.isEmpty, screens == Display.connected else { throw CaptureError.displayChanged }
     return frames

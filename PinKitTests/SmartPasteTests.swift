@@ -162,3 +162,20 @@ import XCTest
     }
   }
 }
+
+extension SmartPasteTests {
+  func testPermissionAndTargetHintsNeverEnableWriting() async throws {
+    try await exercise { history, board, _ in
+      let paste = history.smartPaste
+      paste.enabled = true
+      paste.trusted = { false }
+      XCTAssertEqual(paste.copyReason(for: source), .permission)
+      paste.trusted = { true }
+      paste.allowsTarget = { _ in false }
+      XCTAssertEqual(paste.copyReason(for: source), .target)
+      paste.secureInput = { true }
+      XCTAssertEqual(paste.copyReason(for: source), .unavailable)
+      XCTAssertEqual(board.writes, 0)
+    }
+  }
+}

@@ -38,13 +38,24 @@
 
 Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
 
+## Using PinKit 0.4.0
+
+[What changed and known limitations](docs/0.4.0.md#english)
+
+- **Capture an area.** Click to select the visible rectangle of a highlighted window, or drag for a custom area. Use Tab or Shift-Tab to cycle windows and Return to select one. Tab then focuses the toolbar. Tab or Shift-Tab moves between buttons. Return activates the focused button and Esc returns to the canvas. Hold ⌥ as you release to edit even when quick copying is on. Choose **Capture Last Area** to take a fresh screenshot with the previous bounds.
+- **Edit a mark.** Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
+- **Save to a folder.** Use **Quick Save** in More Actions to choose a folder on first use. Later saves there use a unique filename. ⌘S still opens the save dialog.
+- **Use a reference.** Drag a pin to move it. Option-drag to copy its image into another app. Lock it to click through to the app below. Use the padlock to unlock it, or manage all pins from the menu bar. Large images open as smaller previews. Zoom in to load the original or double-click to restore its size within the screen. Copying, saving and dragging use the original image.
+- **Sample a pixel.** Move the pointer, use the arrow keys for one-pixel steps and press Return. Right-click to choose HEX, RGB or HSL. Esc cancels.
+- **Edit text.** Join lines, clean up spaces or restore the original OCR result. Format or minify JSON and locate syntax errors by line and column.
+
 ## Capture a scrolling page
 
-Choose **Scrolling Capture** from the menu bar and select the content of a page or conversation, avoiding fixed headers. You can also press ⇧⌘2 and click the up/down arrow in the toolbar before annotating. Use the menu bar if Copy on mouse release is enabled.
+Choose **Scrolling Capture** from the menu bar and select the content of a page or conversation, avoiding fixed headers. You can also press ⇧⌘2 and click the up/down arrow in the toolbar before annotating. Start with the window you want to scroll in front. Keep the selection inside that window.
 
 1. Wait for the scroll prompt. Scroll up or down inside the selection with a mouse or trackpad. The first movement sets the direction. Pause as needed while content loads.
 2. Check the thumbnail and dimensions. If stitching stalls, scroll back to the last overlap and continue more slowly. Animations, floating bars and repeated content can interfere.
-3. Click Done or press Return to edit. Scroll to review, annotate, copy or save the result. Esc cancels capture without changing the clipboard.
+3. Click **Done** to review and edit the image or **Cancel** to discard it. Your page keeps keyboard focus. Return and Esc can act on the page.
 
 Manual vertical scrolling works on one display. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 pixels in total, capture stops extending the image. You can keep the portion already stitched.
 
@@ -52,9 +63,11 @@ Manual vertical scrolling works on one display. Switching apps interrupts captur
 
 Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
 
+In 0.4.0, History searches the whole text and highlights matches. Literal matches come first. Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear Unstarred** to keep favorites.
+
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
-**Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only.
+**Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only. Chrome only receives automatic insertion in verified empty text fields. Press ⌘V to paste into an existing draft.
 
 On macOS 27.3 or later, go to System Settings → Privacy & Security → System & App Protection Override. Click +, select PinKit from Applications and choose only the apps you need. On earlier releases, use Accessibility. [Apple’s permission guide](https://support.apple.com/en-us/149699).
 
@@ -69,7 +82,7 @@ Images, secure fields, recognized terminals and unverified targets get a copy on
 
 A locally signed Release build of 0.3.13 (19) ran on an Apple M4 Pro Mac with macOS 27.3, both default shortcuts enabled and history and Smart Paste off. After a 30-second warm-up, we sampled every 20 seconds. In the latest two-minute run, seven readings showed **13.98–14.14 MB** of physical memory. Reported CPU time increased by about **0.01 seconds**.
 
-Capture, pins and text recognition use more memory. In a 0.3.11 stress test with three 4K pins, 100 history previews and text recognition, the app and its helper reached a combined sampled peak of about **315 MB**. [See workloads, limitations and reproduction steps](docs/performance.md).
+In five local 0.4.0 stress runs, PinKit kept three 4K pins at their initial preview size, displayed 100 history previews and recognized text. The app and helper reached a combined sampled peak of **240.26 to 248.10 MB**. Expanding pins to their original size uses more memory. [See workloads, limitations and reproduction steps](docs/performance.md).
 
 </details>
 
@@ -79,7 +92,7 @@ Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder 
 
 To open PinKit automatically, enable **Launch at login** in Settings → General & Shortcuts. This is off by default. If macOS needs approval, choose Open System Settings to review Login Items.
 
-> **Before updating to 0.3.13**  This version starts with fresh settings and history. It neither imports nor deletes previous data. Reconfigure any custom shortcuts and recording preferences after updating. History and Smart Paste are off by default.
+> **Upgrading**  PinKit keeps settings and history from 0.3.13. If you are upgrading from an earlier version, PinKit leaves the old sandbox data untouched. Set up shortcuts and recording preferences again.
 >
 > To support Smart Paste across apps, the main app runs without App Sandbox and has broader local file access. Hardened Runtime remains enabled and the OCR helper runs in a separate sandbox. Turning off Smart Paste does not restore the main app’s sandbox.
 
@@ -106,7 +119,7 @@ Only two global shortcuts are set by default. Every tool is available in the men
 | Edit | ⌘Z undoes, ⇧⌘Z redoes. Drag the toolbar by its handle or press H to hide and show it |
 | Pin a reference | Press P after selecting, or copy an image and choose Pin Image. Scroll to zoom, ⌘-scroll to change opacity, double-click to restore size |
 | Retrieve an item | **⇧⌘1** opens History. Search and click to copy, use ↑ ↓ to preview and Return to copy, or press ⌘1–9 for the first nine filtered results |
-| Read text, sample a color or format JSON | Choose Recognize Text, Pick Color or Format JSON. OCR runs on-device with Vision. Colors are copied as HEX |
+| Read text, sample a color or format JSON | Choose Recognize Text, Pick Color or Format JSON. OCR runs on-device with Vision. Colors default to HEX |
 
 </details>
 
@@ -124,10 +137,10 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 <details>
 <summary><strong>History and privacy</strong></summary>
 
-- An on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated areas are covered with a solid fill before recognition. Other annotations are ignored. The exported image still uses pixelation.
+- An on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated and solidly redacted areas are covered before recognition. Other annotations are ignored. The exported image still uses pixelation.
 - A clipboard marker preserves the screenshot category across restarts, including when you pin and copy the image again. Other apps may remove the marker when rewriting an image. History and pins limit full image decoding to 35,389,440 pixels (8192 × 4320) to bound memory usage.
 - **History is off by default.** Opening the panel never enables recording. Opt into screenshots and other copies separately in Settings → History & Privacy. Copies from other apps require another opt-in.
-- External monitoring checks for changes about once a second and can miss rapid copies. You can exclude apps by bundle ID. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
+- External monitoring normally checks twice a second and speeds up briefly after a copy. For frequent copies, enable **Detect rapid copies** in History & Privacy. It uses more energy and is off by default. Copies overwritten between checks can still be missed. Choose apps to exclude or enter bundle IDs. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
 - History lives at `~/Library/Application Support/PinKit/History/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. Clear All History permanently removes favorites too.
 - Pins, recognized text and JSON drafts disappear on quit. Save important content before quitting or updating. Inspect images before sharing. Pixelation alone may leave sensitive information recoverable.
 

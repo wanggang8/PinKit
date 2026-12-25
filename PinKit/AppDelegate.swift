@@ -28,6 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     title: "", action: #selector(resume), keyEquivalent: "")
   private let visibilityItem = NSMenuItem(
     title: "", action: #selector(toggleTools), keyEquivalent: "")
+  private let lastAreaItem = NSMenuItem(title: "", action: #selector(repeatArea), keyEquivalent: "")
+  private let pauseItem = NSMenuItem(
+    title: "", action: #selector(toggleRecording), keyEquivalent: "")
+  private let allPinsItem = NSMenuItem(title: "", action: #selector(togglePins), keyEquivalent: "")
+  private let unlockItem = NSMenuItem(title: "", action: #selector(unlockPins), keyEquivalent: "")
   private(set) var session: CaptureController!
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -57,7 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     pins = PinBoard(clipboard: history.clipboard)
     session = CaptureController(settings: model, pins: pins)
     tools = TextTools(history.clipboard)
-    session.onResult = { [weak self] text in self?.tools.result = text }
+    session.onResult = { [weak self] text, allowed in
+      self?.tools.receiveOCR(text, canRecord: allowed)
+    }
+    pins.onRecognize = { [weak self] clip in self?.session.recognizeImage(clip) }
     session.moreMenu = { [weak self] in self?.captureMenu() }
     session.editResult = { [weak self] in self?.editResult() }
     history.onFailure = { [weak self] in self?.session.notice.show($0) }
@@ -87,7 +95,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       item.target = self
       item.representedObject = command
       commands[command] = item
+      switch command {
+      case .capture: menu.addItem(lastAreaItem)
+      case .pin:
+        menu.addItem(allPinsItem)
+        menu.addItem(unlockItem)
+      case .history: menu.addItem(pauseItem)
+      default: break
+      }
     }
+    for item in [lastAreaItem, pauseItem, allPinsItem, unlockItem] { item.target = self }
     resultItem.target = self
     resultItem.isHidden = true
     menu.addItem(resultItem)
@@ -169,10 +186,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func updateMenuTitles() {
+    lastAreaItem.title = tr("再次截取上次区域")
+    lastAreaItem.isHidden = session.lastArea == nil || session.scrolling != nil
+    allPinsItem.isHidden = pins.windows.isEmpty || session.scrolling != nil
+    allPinsItem.title = pins.userHidden ? tr("显示全部贴图") : tr("隐藏全部贴图")
+    unlockItem.isHidden =
+      allPinsItem.isHidden || !pins.windows.contains(where: { $0.ignoresMouseEvents })
+    unlockItem.title = tr("取消全部贴图穿透")
+    pauseItem.isHidden = !settings.history.policy.enabled
+    pauseItem.title = settings.history.policy.paused ? tr("恢复历史记录") : tr("暂停历史记录")
     visibilityItem.isHidden = session?.activeCanvas == nil
     resumeItem.isHidden = visibilityItem.isHidden || pins.windows.isEmpty
     visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? tr("显示工具栏") : tr("隐藏工具栏")
-    resultItem.isHidden = tools.result.isEmpty
+    resultItem.isHidden = !tools.hasOCR
     for (action, item) in commands {
       item.isEnabled = session.scrolling == nil
       let title =
@@ -185,6 +211,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func captureMenu() -> NSMenu {
     let menu = NSMenu()
     if let statusMenu = status.menu { menuNeedsUpdate(statusMenu) }
+    let saveTitle =
+      session.exportDirectory.map { tr("快速保存到 %@", $0.lastPathComponent) } ?? tr("快速保存…")
+    menu.addItem(withTitle: saveTitle, action: #selector(quickSave), keyEquivalent: "").target =
+      self
+    if session.exportDirectory != nil {
+      menu.addItem(
+        withTitle: tr("更改快速保存文件夹…"), action: #selector(changeDirectory), keyEquivalent: ""
+      ).target = self
+    }
+    menu.addItem(.separator())
     for command in [Command.history, .color, .json] {
       if let source = commands[command], let item = source.copy() as? NSMenuItem {
         menu.addItem(item)
@@ -200,8 +236,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func resume() { session.resume() }
   @objc private func toggleTools() { session.toggleTools() }
 
-  func applicationDidResignActive(_ notification: Notification) {
-    session?.scrolling?.interrupt(CancellationError())
+  @objc private func quickSave() { session.activeCanvas?.output(.quickSave) }
+  @objc private func changeDirectory() { session.chooseDirectory() }
+  @objc private func togglePins() { pins.userHidden.toggle() }
+  @objc private func unlockPins() { pins.unlockAll() }
+  @objc private func toggleRecording() { settings.history.policy.paused.toggle() }
+  @objc private func repeatArea() {
+    prepareCommand(.capture)
+    session.start(repeatArea: true)
   }
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -250,16 +292,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       guard let self, !Task.isCancelled else { return }
       openingHistory = nil
       guard paste.frontmost() == app else { return }
-      presentHistory(preserveFocus: true, destination: destination)
+      let reason: SmartPaste.CopyReason? =
+        destination == nil ? paste.copyReason(for: app) ?? .unavailable : nil
+      presentHistory(preserveFocus: true, destination: destination, reason: reason)
     }
   }
 
   private func presentHistory(
-    preserveFocus: Bool = false, destination: SmartPaste.Destination? = nil
+    preserveFocus: Bool = false, destination: SmartPaste.Destination? = nil,
+    reason: SmartPaste.CopyReason? = nil
   ) {
     let window = HistoryWindow(history: settings.history, pins: pins, preserveFocus: preserveFocus)
     historyWindow = window
     window.model.destination = destination
+    window.model.copyReason = reason
+    window.model.onEditImage = { [weak self] clip in self?.session.editImage(clip) }
+    window.model.onRecognize = { [weak self] clip, change in
+      self?.session.recognizeImage(clip, initialCount: change)
+    }
     window.model.notify = { [weak self] in self?.session.notice.show($0) }
     window.model.openPrivacy = { [weak self] in
       self?.settings.historyVisible = true
@@ -285,8 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     panel.makeKeyAndOrderFront(nil)
   }
 
-  private func run(_ command: Command) {
-    guard session.scrolling == nil, NSApp.modalWindow == nil else { return }
+  private func prepareCommand(_ command: Command) {
     session.cancelRecognition()
     session.notice.dismiss()
     toolPanel?.close()
@@ -295,6 +344,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       cancelHistoryAction()
       historyWindow?.close()
     }
+  }
+
+  private func run(_ command: Command) {
+    guard session.scrolling == nil, NSApp.modalWindow == nil else { return }
+    prepareCommand(command)
     switch command {
     case .capture: session.start()
     case .scroll: session.start(.scroll)

@@ -25,14 +25,19 @@ import XCTest
     let pid = ProcessInfo.processInfo.processIdentifier
     editor.string = "a旧值b"
     editor.setSelectedRange(NSRange(location: 1, length: 2))
-    let captured = PasteTarget.read(pid: pid)
+    let captured = await PasteTarget.read(pid: pid)
     let target = try XCTUnwrap(captured)
     XCTAssertEqual(target.selection, NSRange(location: 1, length: 2))
+    var emptyOnly = target
+    emptyOnly.write = .emptyChromeField
+    XCTAssertNotEqual(emptyOnly, target)
+    XCTAssertNotEqual(emptyOnly.insert("unsafe"), .success)
+    XCTAssertEqual(editor.string, "a旧值b")
     let replace = target.insert("MBH")
     XCTAssertEqual(replace, .success)
     XCTAssertEqual(editor.string, "aMBHb")
     editor.setSelectedRange(NSRange(location: 4, length: 0))
-    let caret = PasteTarget.read(pid: pid)
+    let caret = await PasteTarget.read(pid: pid)
     let insertion = try XCTUnwrap(caret)
     XCTAssertNotEqual(insertion, target)
     let inserted = insertion.insert("搜索")
@@ -40,7 +45,7 @@ import XCTest
     XCTAssertEqual(editor.string, "aMBH搜索b")
     for blocked in [readonly, password] {
       XCTAssertTrue(w.makeFirstResponder(blocked))
-      let invalid = PasteTarget.read(pid: pid)
+      let invalid = await PasteTarget.read(pid: pid)
       XCTAssertNil(invalid)
     }
   }
@@ -62,11 +67,13 @@ extension PasteFieldTests {
     let pid = ProcessInfo.processInfo.processIdentifier
     area.string = "PinKit test"
     area.setSelectedRange(NSRange(location: 7, length: 4))
-    let selected = try XCTUnwrap(PasteTarget.read(pid: pid))
+    let active = await PasteTarget.read(pid: pid)
+    let selected = try XCTUnwrap(active)
     XCTAssertEqual(selected.insert("验证"), .success)
     XCTAssertEqual(area.string, "PinKit 验证")
     area.isEditable = false
-    XCTAssertNil(PasteTarget.read(pid: pid))
+    let disabled = await PasteTarget.read(pid: pid)
+    XCTAssertNil(disabled)
     XCTAssertEqual(area.string, "PinKit 验证")
   }
 }

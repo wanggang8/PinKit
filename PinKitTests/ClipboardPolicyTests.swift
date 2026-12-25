@@ -289,3 +289,22 @@ extension ClipboardPolicyTests {
     }
   }
 }
+
+extension ClipboardPolicyTests {
+  func testRapidObservationRequiresConsentAndDoesNotDropLegacySettings() throws {
+    let legacy = Data(
+      #"{"captures":true,"copies":true,"external":true,"paused":false,"excluded":"example"}"#.utf8)
+    var policy = try JSONDecoder().decode(HistoryPolicy.self, from: legacy)
+    XCTAssertTrue(policy.observes)
+    XCTAssertNotEqual(policy.rapid, true)
+    policy.rapid = true
+    XCTAssertTrue(
+      try JSONDecoder().decode(HistoryPolicy.self, from: JSONEncoder().encode(policy)).rapid == true
+    )
+    policy.paused = true
+    XCTAssertFalse(policy.observes)
+    policy.paused = false
+    policy.copies = false
+    XCTAssertFalse(policy.observes)
+  }
+}

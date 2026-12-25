@@ -3,6 +3,33 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum ImageOutput {
+  static func chooseDirectory(current: URL?) -> URL? {
+    let panel = NSOpenPanel()
+    panel.level = .pinKitDialog
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.directoryURL = current
+    panel.prompt = tr("选择文件夹")
+    return panel.runModal() == .OK ? panel.url : nil
+  }
+
+  static func quickSave(_ data: Data, to folder: URL, date: Date = .now) async throws -> URL {
+    let name = tr("拾屏") + " " + date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
+    return try await Task.detached(priority: .userInitiated) {
+      var number = 1
+      while true {
+        try Task.checkCancellation()
+        let stem = number == 1 ? name : name + " " + String(number)
+        let file = folder.appendingPathComponent(stem).appendingPathExtension("png")
+        do {
+          try data.write(to: file, options: .withoutOverwriting)
+          return file
+        } catch CocoaError.fileWriteFileExists { number += 1 }
+      }
+    }.value
+  }
+
   static func save(_ data: Data) async throws -> Bool {
     let panel = NSSavePanel()
     panel.level = .pinKitDialog

@@ -163,7 +163,7 @@ final class DeliveryTests: XCTestCase {
     let f = try CaptureFixture()
     defer { f.close() }
     var result = "previous"
-    f.session.onResult = { result = $0 }
+    f.session.onResult = { text, _ in result = text }
     let entered = expectation(description: "recognition suspended")
     var callback: CheckedContinuation<String, Never>?
     f.session.recognizeText = { _, _ in
@@ -213,7 +213,7 @@ extension DeliveryTests {
     defer { f.close() }
     let tools = TextTools(f.pins.clipboard)
     tools.editingJSON = false
-    f.session.onResult = { tools.result = $0 }
+    f.session.onResult = { text, _ in tools.result = text }
     let standalone = try f.select(.ocr)
     let first = try XCTUnwrap(f.session.recognition)
     await first.value
@@ -255,7 +255,7 @@ extension DeliveryTests {
     let view = try f.select()
     let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
     let tools = TextTools(f.pins.clipboard)
-    f.session.onResult = { tools.result = $0 }
+    f.session.onResult = { text, _ in tools.result = text }
     f.history.policy.copies = true
     bar.send(.tool(.rectangle))
     try f.draw(view, CGRect(x: 50, y: 50, width: 324, height: 65))

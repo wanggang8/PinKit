@@ -327,7 +327,7 @@ extension WindowTests {
       board.releaseGlobally()
     }
     var draft = "之前的结果"
-    session.onResult = { draft = $0 }
+    session.onResult = { text, _ in draft = text }
     session.present([frame], purpose: .capture)
     let view = try XCTUnwrap(
       NSApp.windows.compactMap { $0 as? CapturePanel }.first { $0.isVisible }?.canvas)

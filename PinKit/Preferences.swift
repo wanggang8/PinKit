@@ -35,6 +35,11 @@ final class Preferences: ObservableObject {
     loadBindings()
   }
 
+  var exportDirectory: URL? {
+    get { defaults.url(forKey: "exportDirectory") }
+    set { defaults.set(newValue, forKey: "exportDirectory") }
+  }
+
   private func loadBindings() {
     for command in Command.allCases {
       do {
@@ -65,6 +70,9 @@ final class Preferences: ObservableObject {
 
   func update(_ value: Shortcut?, for command: Command) {
     do {
+      if let value, value != bindings[command], value.isSystemShortcut {
+        throw ShortcutError.systemShortcut
+      }
       let data = try value.map { try JSONEncoder().encode($0) }
       try shortcut.set(value, for: command)
       defaults.set(data, forKey: command.preferenceKey)
@@ -152,7 +160,7 @@ private struct StartupOptions: View {
         .disabled(login.status == .requiresApproval)
         Spacer()
         Toggle(tr("框选后松手即复制"), isOn: $quick)
-      }.frame(height: 20)
+      }.frame(minHeight: 20)
       if login.status == .requiresApproval || login.failure != nil {
         HStack {
           Text(login.status == .requiresApproval ? tr("请在系统设置中允许登录时启动。") : login.failure ?? "")

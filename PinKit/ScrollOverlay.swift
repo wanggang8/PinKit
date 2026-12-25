@@ -45,7 +45,10 @@ final class ScrollOverlay: ObservableObject {
       backing: .buffered, defer: false)
     preview = NSPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     controls = ScrollControls(
-      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    controls.becomesKeyOnlyIfNeeded = true
+    controls.isMovableByWindowBackground = true
     for panel in [border, preview, controls] {
       panel.isReleasedWhenClosed = false
       panel.isOpaque = false
@@ -72,16 +75,30 @@ final class ScrollOverlay: ObservableObject {
   func show() {
     let width = min(438, screen.width)
     let height: CGFloat = 66
-    let below = area.minY - height - 10
-    let above = area.maxY + 10
-    let y = below >= screen.minY ? below : above + height <= screen.maxY ? above : screen.minY
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
+    let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
+    let candidates = [
+      CGPoint(x: x, y: area.minY - height - 10),
+      CGPoint(x: x, y: area.maxY + 10),
+      CGPoint(x: area.maxX + 10, y: y),
+      CGPoint(x: area.minX - width - 10, y: y),
+    ]
+    let size = CGSize(width: width, height: height)
+    let pointer = NSEvent.mouseLocation
+    let fallback = CGPoint(
+      x: pointer.x < screen.midX ? screen.maxX - width : screen.minX,
+      y: pointer.y < screen.midY ? screen.maxY - height : screen.minY)
+    let origin =
+      candidates.first {
+        let frame = CGRect(origin: $0, size: size)
+        return screen.contains(frame) && !frame.contains(pointer)
+      } ?? fallback
     let host = NSHostingView(rootView: ScrollBar(model: self).frame(width: width, height: height))
     host.sizingOptions = []
     controls.contentView = host
-    controls.setFrame(CGRect(x: x, y: y, width: width, height: height), display: false)
+    controls.setFrame(CGRect(origin: origin, size: size), display: false)
     border.orderFront(nil)
-    controls.makeKeyAndOrderFront(nil)
+    controls.orderFront(nil)
   }
 
   func update(_ value: ScrollStitcher.Progress) {
@@ -89,15 +106,18 @@ final class ScrollOverlay: ObservableObject {
     let ratio = CGFloat(value.width) / CGFloat(value.height)
     let height = min(120 / ratio, screen.height * 0.6)
     let width = height * ratio
-    let right = area.maxX + 12
-    let left = area.minX - width - 12
-    let x = right + width <= screen.maxX ? right : left >= screen.minX ? left : screen.maxX - width
     let y = min(screen.maxY - height, max(screen.minY, area.maxY - height))
-    var frame = CGRect(x: x, y: y, width: width, height: height).integral
-    if frame.intersects(controls.frame) { frame.origin.y = screen.maxY - frame.height }
+    let xs = [area.maxX + 12, area.minX - width - 12, screen.maxX - width, screen.minX]
+    guard
+      let frame = xs.map({ CGRect(x: $0, y: y, width: width, height: height).integral })
+        .first(where: { screen.contains($0) && !$0.intersects(controls.frame) })
+    else {
+      preview.orderOut(nil)
+      return
+    }
     picture.image = NSImage(cgImage: value.preview, size: frame.size)
     preview.setFrame(frame, display: true)
-    if !preview.isVisible { preview.orderFront(nil) }
+    if !preview.isVisible { preview.order(.below, relativeTo: controls.windowNumber) }
   }
 
   func interrupted(_ error: Error) {
@@ -110,6 +130,17 @@ final class ScrollOverlay: ObservableObject {
     picture.image = nil
     for panel in [controls, preview, border] { panel.close() }
   }
+}
+
+private struct ScrollGrip: NSViewRepresentable {
+  final class Handle: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+  }
+
+  func makeNSView(context: Context) -> Handle { Handle() }
+  func updateNSView(_ nsView: Handle, context: Context) {}
 }
 
 private struct ScrollBar: View {
@@ -130,11 +161,18 @@ private struct ScrollBar: View {
   }
   var body: some View {
     HStack(spacing: 10) {
-      Image(systemName: Command.scroll.symbol).font(.title2)
+      Image(systemName: "line.3.horizontal")
+        .foregroundStyle(.primary).frame(width: 20, height: 36)
+        .overlay { ScrollGrip() }.help(tr("拖动工具栏"))
       VStack(alignment: .leading, spacing: 3) {
         Text(message).fontWeight(.medium).lineLimit(2)
         if let p = model.progress {
-          Text(verbatim: "\(p.width) × \(p.height)").font(.caption.monospacedDigit())
+          HStack(spacing: 4) {
+            if p.status == .up || p.status == .down {
+              Image(systemName: p.status == .up ? "arrow.up" : "arrow.down")
+            }
+            Text(verbatim: "\(p.width) × \(p.height) px")
+          }.font(.caption.monospacedDigit())
         }
       }
       Spacer(minLength: 0)

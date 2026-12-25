@@ -1,87 +1,22 @@
 import SwiftUI
 
 enum UtilityError: LocalizedError {
-  case empty, invalidJSON, noText, recognitionFailed
+  case empty, noText, recognitionFailed
   var errorDescription: String? {
     switch self {
     case .empty: tr("请输入内容。")
-    case .invalidJSON: tr("JSON 无效，请检查括号、双引号和逗号。")
     case .recognitionFailed: tr("识字服务未能完成请求，请重试。")
     case .noText: tr("选区内没有识别到文字，请调整范围。")
     }
   }
 }
 
-enum JSONFormatter {
-  // Validate syntax, then indent the original tokens to preserve duplicate keys and number spelling.
-  static func format(_ source: String) throws -> String {
-    try Task.checkCancellation()
-    guard
-      source.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
-    else {
-      throw UtilityError.empty
-    }
-    do {
-      try autoreleasepool {
-        _ = try JSONSerialization.jsonObject(with: Data(source.utf8), options: .fragmentsAllowed)
-      }
-    } catch {
-      throw UtilityError.invalidJSON
-    }
-    try Task.checkCancellation()
-    // JSON punctuation is ASCII. Copy string bytes verbatim, including escapes and UTF-8.
-    var output = [UInt8]()
-    output.reserveCapacity(source.utf8.count)
-    var depth = 0
-    var inString = false
-    var escaped = false
-    var previous: UInt8 = 0
-    func newline() {
-      output.append(UInt8(ascii: "\n"))
-      output.append(contentsOf: repeatElement(UInt8(ascii: " "), count: depth * 2))
-    }
-    for c in source.utf8 {
-      if output.count.isMultiple(of: 16384) { try Task.checkCancellation() }
-      if inString {
-        output.append(c)
-        if escaped {
-          escaped = false
-        } else if c == UInt8(ascii: "\\") {
-          escaped = true
-        } else if c == UInt8(ascii: "\"") {
-          inString = false
-          previous = c
-        }
-        continue
-      }
-      if c == UInt8(ascii: " ") || c == UInt8(ascii: "\r") || c == UInt8(ascii: "\n")
-        || c == UInt8(ascii: "\t")
-      {
-        continue
-      }
-      let open = previous == UInt8(ascii: "{") || previous == UInt8(ascii: "[")
-      if c == UInt8(ascii: "}") || c == UInt8(ascii: "]") {
-        guard depth > 0 && previous != UInt8(ascii: ",") else { throw UtilityError.invalidJSON }
-        depth -= 1
-        if !open { newline() }
-      } else if open || previous == UInt8(ascii: ",") {
-        newline()
-      }
-      output.append(c)
-      switch c {
-      case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
-      case UInt8(ascii: "\""): inString = true
-      case UInt8(ascii: ":"): output.append(UInt8(ascii: " "))
-      default: break
-      }
-      previous = c
-    }
-    return String(decoding: output, as: UTF8.self)
-  }
-}
-
 enum ColorSampler {
   static func hex(_ image: CGImage, at point: CGPoint) throws -> String {
+    try value(image, at: point, format: .hex)
+  }
+
+  static func value(_ image: CGImage, at point: CGPoint, format: ColorFormat) throws -> String {
     let x = max(0, min(Int(point.x), image.width - 1))
     let y = max(0, min(Int(point.y), image.height - 1))
     guard let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
@@ -89,16 +24,83 @@ enum ColorSampler {
     else { throw CaptureError.render }
     ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     let bytes = data.assumingMemoryBound(to: UInt8.self)
-    return String(format: "#%02X%02X%02X", bytes[0], bytes[1], bytes[2])
+    return format.string(red: bytes[0], green: bytes[1], blue: bytes[2])
   }
 }
 
 @MainActor final class TextTools: ObservableObject {
   @Published private var job: Task<String, Error>?
   var formatting: Bool { job != nil }
-  @Published var json = "" { willSet { cancelFormatting() } }
-  @Published var result = ""
-  @Published var editingJSON = true { willSet { cancelFormatting() } }
+  private let jsonID = UUID()
+  @Published private var jsonCanRecord = true
+  @Published var json = "" {
+    willSet {
+      cancelFormatting()
+      if editingJSON { failure = nil }
+    }
+  }
+  private struct OCRDraft {
+    let id = UUID()
+    let original: String
+    var canRecord: Bool
+    var text: String
+    var modified: Bool { !text.utf8.elementsEqual(original.utf8) }
+  }
+
+  @Published private var drafts = [OCRDraft(original: "", canRecord: true, text: "")]
+  @Published var selectedDraft = 0 { didSet { if !editingJSON { failure = nil } } }
+  var draftCount: Int { drafts.count }
+  var draftID: UUID { editingJSON ? jsonID : drafts[selectedDraft].id }
+  var hasOCR: Bool { draftCount > 1 || !result.isEmpty || !drafts[selectedDraft].original.isEmpty }
+  var canRestore: Bool { drafts[selectedDraft].modified }
+  var canRecord: Bool { editingJSON ? jsonCanRecord : drafts[selectedDraft].canRecord }
+  var result: String {
+    get { drafts[selectedDraft].text }
+    set { receiveOCR(newValue, canRecord: drafts[selectedDraft].canRecord) }
+  }
+
+  func restrictRecording() {
+    if editingJSON { jsonCanRecord = false } else { drafts[selectedDraft].canRecord = false }
+  }
+
+  func receiveOCR(_ text: String, canRecord: Bool) {
+    let incoming = OCRDraft(original: text, canRecord: canRecord, text: text)
+    selectedDraft = 0
+    drafts = [incoming] + drafts.filter(\.modified)
+  }
+
+  func restoreOriginal() { content = drafts[selectedDraft].original }
+
+  func mergeLines() {
+    let lines = result.split(whereSeparator: \.isNewline)
+    var merged = ""
+    for line in lines {
+      let part = line.trimmingCharacters(in: .whitespaces)
+      guard !part.isEmpty else { continue }
+      if let left = merged.last, let right = part.first,
+        !left.unicodeScalars.contains(where: { $0.properties.isIdeographic }),
+        !right.unicodeScalars.contains(where: { $0.properties.isIdeographic }),
+        !right.isPunctuation
+      {
+        merged.append(" ")
+      }
+      merged += part
+    }
+    content = merged
+  }
+
+  func cleanSpaces() {
+    content = result.replacingOccurrences(
+      of: #"(?m)^\h+|\h+$"#, with: "", options: .regularExpression
+    ).replacingOccurrences(of: #"\h+"#, with: " ", options: .regularExpression)
+  }
+
+  @Published var editingJSON = true {
+    willSet {
+      cancelFormatting()
+      failure = nil
+    }
+  }
   @Published var failure: Error?
   var message: String? { failure?.localizedDescription }
   let clipboard: Clipboard
@@ -106,7 +108,7 @@ enum ColorSampler {
   var content: String {
     get { editingJSON ? json : result }
     set {
-      if editingJSON { json = newValue } else { result = newValue }
+      if editingJSON { json = newValue } else { drafts[selectedDraft].text = newValue }
       failure = nil
     }
   }
@@ -117,16 +119,31 @@ enum ColorSampler {
     self.job = nil
   }
 
-  func apply(format: Bool, copy: Bool) async -> Bool {
+  func copyText(_ text: String) throws {
+    var clip = Clip.text(text)
+    clip.canRecord = canRecord
+    try clipboard.copy(clip, record: canRecord)
+  }
+
+  func apply(format: Bool, copy: Bool, compact: Bool = false) async -> Bool {
     guard !formatting else { return false }
     let original = content
     let change = copy ? clipboard.board.changeCount : nil
     do {
       guard !original.isEmpty else { throw UtilityError.empty }
+      try Task.checkCancellation()
       if format {
-        let pending = Task.detached(priority: .userInitiated) { try JSONFormatter.format(original) }
+        guard editingJSON else { return false }
+        failure = nil
+        let pending = Task.detached(priority: .userInitiated) {
+          try JSONFormatter.format(original, compact: compact)
+        }
         job = pending
-        let result = await pending.result
+        let result = await withTaskCancellationHandler {
+          await pending.result
+        } onCancel: {
+          pending.cancel()
+        }
         guard job == pending else { return false }
         job = nil
         try Task.checkCancellation()
@@ -134,7 +151,7 @@ enum ColorSampler {
       }
       if copy {
         guard clipboard.board.changeCount == change else { throw ClipboardError.changed }
-        try clipboard.copy(.text(content))
+        try copyText(content)
       }
       failure = nil
       return true
@@ -152,15 +169,22 @@ struct TextToolView: View {
   @ObservedObject var tools: TextTools
   var close: () -> Void
   @FocusState private var focused: Bool
-  private func run(format: Bool, copy: Bool) {
+  private func run(format: Bool, copy: Bool, compact: Bool = false) {
     Task {
-      if await tools.apply(format: format, copy: copy), copy { close() }
+      if await tools.apply(format: format, copy: copy, compact: compact), copy { close() }
     }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextEditor(text: $tools.content)
-        .font(tools.editingJSON ? .system(size: 14, design: .monospaced) : .body)
+      if !tools.editingJSON, tools.draftCount > 1 {
+        Picker(tr("识字结果"), selection: $tools.selectedDraft) {
+          Text(tr("最新识字结果")).tag(0)
+          ForEach(1..<tools.draftCount, id: \.self) { index in
+            Text(tr("草稿 %d", index)).tag(index)
+          }
+        }.labelsHidden().fixedSize()
+      }
+      DraftEditor(tools: tools)
         .focused($focused)
         .accessibilityLabel(tools.editingJSON ? tr("JSON 原文") : tr("识字结果"))
         .padding(8).background(
@@ -175,18 +199,42 @@ struct TextToolView: View {
             .allowsHitTesting(false)
         }
       if let message = tools.message { Text(message).foregroundStyle(Color.issueText) }
-      HStack {
-        Text(tr("草稿仅保留到退出")).font(.callout).foregroundStyle(Color.supportingText)
-        Spacer()
-        if tools.editingJSON {
-          Button(tools.formatting ? tr("格式化中…") : tr("格式化")) { run(format: true, copy: false) }
-          Button(tr("原样复制")) { run(format: false, copy: true) }
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          hint
+          Spacer()
+          actions
         }
-        Button(tools.editingJSON ? tr("格式化并复制") : tr("复制")) {
-          run(format: tools.editingJSON, copy: true)
-        }.primaryAction()
-      }.disabled(tools.formatting)
+        VStack(alignment: .leading, spacing: 6) {
+          hint
+          HStack {
+            Spacer()
+            actions
+          }
+        }
+      }
     }.frame(minWidth: 490, minHeight: 250).padding(16).onAppear { focused = true }
+  }
+
+  private var hint: some View {
+    Text(tr("草稿仅保留到退出")).font(.callout).foregroundStyle(Color.supportingText)
+  }
+
+  @ViewBuilder private var actions: some View {
+    if tools.formatting {
+      ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
+      Button(tr("取消"), action: tools.cancelFormatting)
+    } else if tools.editingJSON {
+      Button(tr("压缩")) { run(format: true, copy: false, compact: true) }
+      Button(tr("格式化")) { run(format: true, copy: false) }
+      Button(tr("原样复制")) { run(format: false, copy: true) }
+      Button(tr("格式化并复制")) { run(format: true, copy: true) }.primaryAction()
+    } else {
+      Button(tr("合并换行"), action: tools.mergeLines)
+      Button(tr("整理空格"), action: tools.cleanSpaces)
+      Button(tr("恢复原文"), action: tools.restoreOriginal).disabled(!tools.canRestore)
+      Button(tr("复制")) { run(format: false, copy: true) }.primaryAction()
+    }
   }
 }
 
@@ -211,7 +259,9 @@ final class TextToolPanel: NSPanel {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     handleEditingKey(event) || super.performKeyEquivalent(with: event)
   }
-  override func cancelOperation(_ sender: Any?) { close() }
+  override func cancelOperation(_ sender: Any?) {
+    if tools.formatting { tools.cancelFormatting() } else { close() }
+  }
   override func close() {
     tools.cancelFormatting()
     super.close()
@@ -258,6 +308,7 @@ final class TextToolPanel: NSPanel {
       }.padding(.leading, 16).padding(.trailing, open == nil ? 16 : 6).padding(
         .vertical, open == nil ? 10 : 6
       ).frame(maxWidth: 420)
+        .background(.background.opacity(0.8), in: Capsule())
         .floatingControls(radius: 20).padding(6))
     guard
       let screen = canvas?.window?.screen ?? NSScreen.screens.first(where: {

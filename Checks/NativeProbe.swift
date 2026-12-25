@@ -12,13 +12,15 @@ struct NativeProbe {
   }
 
   static func run() async throws {
-    if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "write" {
+    if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "write",
+      let interval = Int(CommandLine.arguments[3])
+    {
       let name = NSPasteboard.Name(CommandLine.arguments[2])
       guard name != .general else { throw Failure.board }
       let writer = Clipboard(NSPasteboard(name: name))
       for i in 1...10 {
         try writer.copy(.text("test-\(i)"))
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(for: .milliseconds(interval))
       }
       return
     }
@@ -27,7 +29,14 @@ struct NativeProbe {
     let clipboard = Clipboard(board)
     print("Start", Date(), "pid", ProcessInfo.processInfo.processIdentifier)
     try measurePNG(clipboard)
-    try await checkObserver(clipboard)
+    for interval in [1500, 650] {
+      try await checkObserver(clipboard, interval: interval)
+    }
+    for _ in 1...5 {
+      try await checkObserver(clipboard, interval: 100)
+      try await checkObserver(clipboard, interval: 100, rapid: true)
+    }
+    try await search(clipboard)
     print("Complete", Date())
   }
 
@@ -79,7 +88,9 @@ struct NativeProbe {
     print("PNG 30/30 p50", times[14], "ms p95", times[28], "ms")
   }
 
-  private static func checkObserver(_ clipboard: Clipboard) async throws {
+  private static func checkObserver(_ clipboard: Clipboard, interval: Int, rapid: Bool = false)
+    async throws
+  {
     let suite = UUID().uuidString
     guard let defaults = UserDefaults(suiteName: suite) else { throw Failure.board }
     let history = HistoryService(
@@ -88,19 +99,28 @@ struct NativeProbe {
       history.stop()
       defaults.removePersistentDomain(forName: suite)
     }
-    history.policy = HistoryPolicy(copies: true, external: true)
+    history.policy = HistoryPolicy(copies: true, external: true, rapid: rapid)
     let process = Process()
     process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-    process.arguments = ["write", clipboard.board.name.rawValue]
+    process.arguments = ["write", clipboard.board.name.rawValue, String(interval)]
     try process.run()
     while process.isRunning { try await Task.sleep(for: .milliseconds(200)) }
     guard process.terminationStatus == 0 else { throw Failure.writer }
+    try await Task.sleep(for: .milliseconds(1300))
     await history.flush()
     let values = try await history.store.list()
-    print("Observer", values.count, "rows", "writer PID", process.processIdentifier)
-    guard values.map(\.title) == (1...10).reversed().map({ "test-\($0)" }) else {
+    let ids = values.reversed().compactMap { Int($0.title.dropFirst(5)) }
+    print(
+      "Rapid", rapid, "interval", interval, "ms. Captured", ids, "writer PID",
+      process.processIdentifier)
+    guard ids == Array(Set(ids)).sorted(), ids.count == values.count, ids.last == 10 else {
       throw Failure.mismatch
     }
+    if interval == 100 {
+      guard !rapid || ids == Array(1...10) else { throw Failure.mismatch }
+      return
+    }
+    guard ids == Array(1...10) else { throw Failure.mismatch }
     history.policy.paused = true
     try Clipboard(clipboard.board).copy(.text("ignored"))
     try await Task.sleep(for: .seconds(2))
@@ -111,5 +131,36 @@ struct NativeProbe {
       throw Failure.mismatch
     }
     print("Observer 10/10 in order. Paused item skipped after resuming.")
+  }
+
+  private static func search(_ clipboard: Clipboard) async throws {
+    let suite = UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure.board }
+    let history = HistoryService(
+      defaults: defaults, clipboard: clipboard, store: HistoryStore(url: nil))
+    defer {
+      history.stop()
+      defaults.removePersistentDomain(forName: suite)
+    }
+    let model = HistoryModel(history: history, pins: PinBoard(clipboard: clipboard))
+    let prefix = String(repeating: "示例", count: 2500)
+    for i in 0..<100 { try await history.store.record(.text(prefix + "item-\(1000 + i)")) }
+    await model.load()
+    guard model.rows.count == 100 else { throw Failure.mismatch }
+    var times: [Double] = []
+    for i in 0..<100 {
+      let query = "item-\(1000 + i)"
+      let start = ProcessInfo.processInfo.systemUptime
+      model.query = query
+      await model.searchTask?.value
+      guard model.results.count == 1, let row = model.current,
+        model.matches[row.id]?.excerpt == query
+      else { throw Failure.mismatch }
+      times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+    }
+    times.sort()
+    print(
+      "100/100 searches across 100 long rows. Query to model results in ms. Median", times[49],
+      "p95", times[94], "max", times[99])
   }
 }

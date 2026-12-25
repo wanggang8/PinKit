@@ -5,6 +5,7 @@ struct HistoryPolicy: Codable, Equatable {
   var captures = false
   var copies = false { didSet { if !copies { external = false } } }
   var external = false
+  var rapid: Bool?
   var paused = false
   var excluded = ""
 
@@ -27,6 +28,8 @@ struct HistoryPolicy: Codable, Equatable {
   private let defaults: UserDefaults
   private var timer: Timer?
   private var count = 0
+  private var burstUntil: ContinuousClock.Instant?
+  private static let rapidInterval = 0.065
   private var conversion: Task<Void, Never>?
   private var pending: ArraySlice<Task<Void, Never>> = []
   private var sleeping = false
@@ -109,13 +112,24 @@ struct HistoryPolicy: Codable, Equatable {
       return
     }
     count = clipboard.board.changeCount
-    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+    burstUntil = nil
+    let rapid = policy.rapid == true
+    let timer = Timer(timeInterval: rapid ? Self.rapidInterval : 0.5, repeats: true) {
+      [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.checkForChange()
+        if let deadline = self.burstUntil {
+          if ContinuousClock.now < deadline {
+            self.timer?.fireDate = Date(timeIntervalSinceNow: Self.rapidInterval)
+          } else {
+            self.timer?.tolerance = 0.05
+            self.burstUntil = nil
+          }
+        }
       }
     }
-    timer.tolerance = 0.2
+    timer.tolerance = rapid ? 0.005 : 0.05
     self.timer = timer
     RunLoop.main.add(timer, forMode: .common)
   }
@@ -140,6 +154,10 @@ struct HistoryPolicy: Codable, Equatable {
         cancelWrites()
         configureObservation()
         return
+      }
+      if policy.rapid != true {
+        burstUntil = .now + .milliseconds(800)
+        observation.tolerance = 0.005
       }
       switch item {
       case .ready(let clip): record(clip)
@@ -187,13 +205,13 @@ struct HistoryPolicy: Codable, Equatable {
     for task in pending { task.cancel() }
   }
 
-  func clear() async {
+  func clear(keepingStars: Bool = false) async {
     smartPaste.invalidate()
     cancelWrites()
     if timer != nil { count = clipboard.board.changeCount }
     onClear()
     do {
-      try await store.clear()
+      try await store.clear(keepingStars: keepingStars)
       problem = nil
     } catch { problem = { error.localizedDescription } }
   }

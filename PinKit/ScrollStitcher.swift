@@ -19,6 +19,7 @@ actor ScrollStitcher {
   private let pixelLimit: Int
   private var rows = [UInt64]()
   private var strips = [CGImage]()
+  private var edge: CGImage?
   private var height = 0
   private var direction = 0
   private var preview: CGImage?
@@ -35,7 +36,7 @@ actor ScrollStitcher {
     guard h >= 24, w >= 24, h <= Self.maximumHeight, w <= pixelLimit / h else {
       throw ClipboardError.tooLarge
     }
-    if let first = strips.first, w != first.width || h != first.height {
+    if let first = strips.first, w != first.width || h != rows.count {
       throw CaptureError.displayChanged
     }
     guard status != .limit else { return nil }
@@ -54,19 +55,41 @@ actor ScrollStitcher {
         }
         return nil
       }
-      guard let shift = Self.offset(rows, next) else {
+      guard let move = Self.offset(rows, next) else {
         return status == .tooFast ? nil : progress(.tooFast)
       }
+      let shift = move.delta
       if direction != 0 && direction != shift.signum() {
         return status == .reversed ? nil : progress(.reversed)
       }
-      direction = shift.signum()
       count = abs(shift)
+      if direction != 0 {
+        let inset = edge?.height ?? 0
+        let unchanged =
+          shift < 0
+          ? rows.prefix(inset) == next.prefix(inset)
+          : rows.suffix(inset) == next.suffix(inset)
+        guard move.edge <= inset, unchanged, inset + count <= h else {
+          return status == .tooFast ? nil : progress(.tooFast)
+        }
+      } else if move.edge > 0, let first = strips.first {
+        let top = shift < 0
+        guard
+          let cap = first.cropping(
+            to: CGRect(x: 0, y: top ? 0 : h - move.edge, width: w, height: move.edge)),
+          let body = first.cropping(
+            to: CGRect(x: 0, y: top ? move.edge : 0, width: w, height: h - move.edge))
+        else { throw CaptureError.render }
+        edge = cap
+        strips[0] = body
+      }
+      direction = shift.signum()
     }
 
     let maxHeight = min(Self.maximumHeight, pixelLimit / w)
     guard count <= maxHeight - height else { return progress(.limit) }
-    let area = CGRect(x: 0, y: direction < 0 ? 0 : h - count, width: w, height: count)
+    let inset = edge?.height ?? 0
+    let area = CGRect(x: 0, y: direction < 0 ? inset : h - count - inset, width: w, height: count)
     guard let crop = frame.cropping(to: area),
       let strip = Renderer.bitmap(width: w, height: count)
     else { throw CaptureError.render }
@@ -86,8 +109,16 @@ actor ScrollStitcher {
       small.draw(
         preview, in: CGRect(x: 0, y: direction < 0 ? 0 : added, width: CGFloat(width), height: old))
     }
+    let cap = CGFloat(length) * CGFloat(inset) / CGFloat(height + count)
     small.draw(
-      pixels, in: CGRect(x: 0, y: direction < 0 ? old : 0, width: CGFloat(width), height: added))
+      pixels,
+      in: CGRect(x: 0, y: direction < 0 ? old - cap : cap, width: CGFloat(width), height: added))
+    if let edge {
+      small.draw(
+        edge,
+        in: CGRect(
+          x: 0, y: direction < 0 ? CGFloat(length) - cap : 0, width: CGFloat(width), height: cap))
+    }
     guard let thumbnail = small.makeImage() else { throw CaptureError.render }
     preview = thumbnail
     strips.append(pixels)
@@ -102,6 +133,7 @@ actor ScrollStitcher {
     guard let width = strips.first?.width,
       let canvas = Renderer.bitmap(width: width, height: height)
     else { throw CaptureError.render }
+    if let edge { strips.append(edge) }
     var y = direction < 0 ? height : 0
     while let piece = strips.popLast() {
       try Task.checkCancellation()
@@ -134,7 +166,7 @@ actor ScrollStitcher {
 
   // Unique rows vote for an offset. Repeated blank or patterned rows cannot
   // establish a match. Validate the entire overlap before accepting a seam.
-  private static func offset(_ old: [UInt64], _ new: [UInt64]) -> Int? {
+  private static func offset(_ old: [UInt64], _ new: [UInt64]) -> (delta: Int, edge: Int)? {
     var index: [UInt64: Int] = [:]
     for (y, line) in old.enumerated() {
       index[line] = index[line] == nil ? y : -1
@@ -149,10 +181,28 @@ actor ScrollStitcher {
       abs(delta) <= old.count * 4 / 5
     else { return nil }
     let overlap = old.count - abs(delta)
-    var matches = 0
-    for y in 0..<overlap where old[y + max(delta, 0)] == new[y + max(-delta, 0)] {
-      matches += 1
+    func matches(_ y: Int) -> Bool { old[y + max(delta, 0)] == new[y + max(-delta, 0)] }
+    guard let body = movingRange(old, new, overlap: overlap, matches: matches) else { return nil }
+    guard body.count >= 3, abs(delta) <= body.count * 4 else { return nil }
+    var score = 0
+    for y in body where matches(y) { score += 1 }
+    guard score * 10 >= body.count * 9 else { return nil }
+    return (delta, delta > 0 ? overlap - body.upperBound : body.lowerBound)
+  }
+
+  private static func movingRange(
+    _ old: [UInt64], _ new: [UInt64], overlap: Int,
+    matches: (Int) -> Bool
+  ) -> Range<Int>? {
+    var top = 0
+    var bottom = 0
+    while top < overlap, old[top] == new[top] { top += 1 }
+    while top > 0, matches(top - 1) { top -= 1 }
+    while bottom < overlap, old[old.count - 1 - bottom] == new[new.count - 1 - bottom] {
+      bottom += 1
     }
-    return matches * 10 >= overlap * 9 ? delta : nil
+    while bottom > 0, matches(overlap - bottom) { bottom -= 1 }
+    guard top + bottom < overlap else { return nil }
+    return top..<(overlap - bottom)
   }
 }

@@ -237,3 +237,106 @@ extension StitchingTests {
     XCTAssertEqual(end.pixel(CGPoint(x: 790, y: 630)), CGPoint(x: 1120, y: 15600))
   }
 }
+
+extension StitchingTests {
+  func testFixedHeaderAndFooterArePresentExactlyOnceInEitherDirection() async throws {
+    let image = try page()
+    let offsets = [0, 67, 210, 240, 360, 500, 600, 770, 800]
+    for ys in [offsets, offsets.reversed().map({ $0 })] {
+      let stitcher = ScrollStitcher()
+      for y in ys {
+        let frame = try XCTUnwrap(Renderer.bitmap(width: 420, height: 400))
+        frame.draw(try crop(image, from: y), in: CGRect(x: 0, y: 0, width: 420, height: 400))
+        frame.draw(
+          try crop(image, from: 0, height: 61), in: CGRect(x: 0, y: 339, width: 420, height: 61))
+        frame.draw(
+          try crop(image, from: 1156, height: 44), in: CGRect(x: 0, y: 0, width: 420, height: 44))
+        let progress = try await stitcher.append(XCTUnwrap(frame.makeImage()))
+        XCTAssertEqual(progress?.height, 400 + abs(y - ys[0]))
+      }
+      let result = try await stitcher.finish()
+      XCTAssertEqual(try pixels(result), try pixels(image))
+    }
+  }
+}
+
+extension ScrollCaptureTests {
+  func testScrollingControlsLeaveSourceWindowKeyAndAvoidSelection() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+    let area = CGRect(
+      x: screen.minX + 16, y: screen.minY + 16, width: 220, height: screen.height - 32)
+    let window = NSWindow(contentRect: area, styleMask: .titled, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    NSApp.activate(ignoringOtherApps: true)
+    window.level = .floating
+    window.makeKeyAndOrderFront(nil)
+    window.orderFrontRegardless()
+    window.displayIfNeeded()
+    let mid = CGPoint(x: area.midX, y: area.midY)
+    for _ in 0..<40 {
+      if NSWindow.windowNumber(at: mid, belowWindowWithWindowNumber: 0) == window.windowNumber {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertEqual(
+      NSWindow.windowNumber(at: mid, belowWindowWithWindowNumber: 0), window.windowNumber)
+    let overlay = ScrollOverlay(area: area, screen: screen)
+    defer {
+      overlay.close()
+      window.close()
+    }
+    overlay.show()
+    let controls = try XCTUnwrap(
+      NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && !$0.ignoresMouseEvents })
+    XCTAssertTrue(window.isKeyWindow)
+    XCTAssertFalse(controls.isKeyWindow)
+    XCTAssertTrue(controls.styleMask.contains(.nonactivatingPanel))
+    XCTAssertFalse(controls.frame.intersects(area))
+    XCTAssertTrue(screen.contains(controls.frame))
+    XCTAssertEqual(
+      NSWindow.windowNumber(at: mid, belowWindowWithWindowNumber: 0), window.windowNumber)
+  }
+}
+
+extension ScrollCaptureTests {
+  func testUnknownOrOwnApplicationCannotStartDisplayCapture() async throws {
+    let display = try XCTUnwrap(Display.connected.first)
+    let rect = CGRect(x: 0, y: 0, width: 320, height: 240)
+    for target in [nil, NSRunningApplication.current] {
+      let session = ScrollCapture(area: rect, screen: display.bounds, target: target)
+      defer { session.close() }
+      let end = expectation(description: "rejected without reading the display")
+      session.onFinish = { result in
+        guard case .failure = result else {
+          return XCTFail("missing explicit target error")
+        }
+        end.fulfill()
+      }
+      session.start(display: display, rect: rect)
+      await fulfillment(of: [end], timeout: 2)
+      XCTAssertNil(session.progress)
+    }
+  }
+}
+
+extension StitchingTests {
+  func testDisappearingFooterCannotSilentlyHideNewRows() async throws {
+    let image = try page()
+    let s = ScrollStitcher()
+    let footer = try crop(image, from: 1190, height: 10)
+    for y in [0, 85] {
+      let frame = try XCTUnwrap(Renderer.bitmap(width: 420, height: 400))
+      frame.draw(try crop(image, from: y), in: CGRect(x: 0, y: 0, width: 420, height: 400))
+      frame.draw(footer, in: CGRect(x: 0, y: 0, width: 420, height: 10))
+      _ = try await s.append(XCTUnwrap(frame.makeImage()))
+    }
+    let result = try await s.append(crop(image, from: 150))
+    XCTAssertEqual(result?.height, 485)
+    XCTAssertEqual(result?.status, .tooFast)
+    let export = try await s.finish()
+    XCTAssertEqual(
+      try pixels(crop(export, from: 0, height: 475)), try pixels(crop(image, from: 0, height: 475)))
+    XCTAssertEqual(try pixels(crop(export, from: 475, height: 10)), try pixels(footer))
+  }
+}

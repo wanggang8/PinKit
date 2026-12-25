@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/pinkit-workload.XXXXXX")
-trap 'rm -f "$work/probe" "$work/PinKitOCR"; rmdir "$work"' EXIT
+trap 'rm -f "$work/probe" "$work/PinKitOCR" "$work/footprint"; rmdir "$work"' EXIT
 sources=()
 for file in PinKit/*.swift; do
   if [[ "$file" != PinKit/main.swift ]]; then sources+=("$file"); fi
@@ -10,12 +10,24 @@ done
 case "${1:-interactive}" in
   interactive) probe=Checks/WorkloadProbe.swift ;;
   history) probe=Checks/HistoryProbe.swift ;;
-  stress)
+  stress|stress-clip)
     probe=Checks/StressProbe.swift
+    xcrun clang -O2 -Wall -Wextra Checks/Footprint.c -o "$work/footprint"
     xcrun swiftc -O -swift-version 6 OCR/main.swift -o "$work/PinKitOCR"
     ;;
-  *) echo "Usage: Checks/run-workload.sh [interactive|history|stress]" >&2; exit 2 ;;
+  *) echo "Usage: Checks/run-workload.sh [interactive|history|stress|stress-clip]" >&2; exit 2 ;;
 esac
 xcrun swiftc -O -whole-module-optimization -swift-version 6 -parse-as-library \
   "${sources[@]}" "$probe" -o "$work/probe"
+if [[ -x "$work/footprint" ]]; then
+  if [[ "$1" == stress-clip ]]; then set -- --clip; else set --; fi
+  "$work/probe" "$@" &
+  pid=$!
+  "$work/footprint" "$pid" &
+  sampler=$!
+  result=0
+  wait "$pid" || result=$?
+  wait "$sampler" || result=$?
+  exit "$result"
+fi
 "$work/probe"

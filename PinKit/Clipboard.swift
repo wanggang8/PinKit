@@ -13,7 +13,7 @@ struct Clip: Sendable, Equatable {
 
   // Bound full decodes to one DCI 8K frame, independent of compressed file size.
   static let maximumPixels = 8192 * 4320
-  static func source(_ data: Data) throws -> CGImageSource {
+  static func source(_ data: Data) throws -> (image: CGImageSource, size: CGSize) {
     guard
       let source = CGImageSourceCreateWithData(
         data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -23,16 +23,21 @@ struct Clip: Sendable, Equatable {
       width > 0, height > 0
     else { throw CaptureError.render }
     guard width <= Self.maximumPixels / height else { throw ClipboardError.tooLarge }
-    return source
+    return (source, CGSize(width: width, height: height))
   }
 
   func image(maxSize: Int? = nil) throws -> CGImage {
     guard kind != .text else { throw CaptureError.render }
-    let source = try Self.source(data)
+    return try Self.decode(source: Self.source(data).image, maxSize: maxSize, orient: true)
+  }
+
+  static func decode(source: CGImageSource, maxSize: Int? = nil, orient: Bool = false) throws
+    -> CGImage
+  {
     if let maxSize {
       let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceCreateThumbnailWithTransform: orient,
         kCGImageSourceThumbnailMaxPixelSize: maxSize,
       ]
       guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
@@ -68,10 +73,7 @@ enum ClipboardPayload: Sendable {
     case .tiff(let data, let allowed):
       try Task.checkCancellation()
       return try autoreleasepool {
-        let source = try Clip.source(data)
-        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-          throw CaptureError.render
-        }
+        let image = try Clip.decode(source: Clip.source(data).image)
         try Task.checkCancellation()
         return Clip(kind: .image, data: try Renderer.encodePNG(image), canRecord: allowed)
       }

@@ -12,6 +12,11 @@ enum Tool: String, CaseIterable {
   case pencil = "画笔"
   case text = "文字"
   case mosaic = "马赛克"
+  case solid = "实色遮挡"
+  case highlight = "荧光笔"
+  case number = "序号"
+
+  static let additional: [Tool] = [.solid, .highlight, .number]
 
   var symbol: String {
     switch self {
@@ -22,6 +27,9 @@ enum Tool: String, CaseIterable {
     case .pencil: "pencil"
     case .text: "t.square"
     case .mosaic: "checkerboard.rectangle"
+    case .solid: "rectangle.fill"
+    case .highlight: "highlighter"
+    case .number: "1.circle"
     }
   }
 }
@@ -43,8 +51,8 @@ enum Ink: Int, CaseIterable {
 
 struct Annotation: Equatable {
   let tool: Tool
-  let ink: Ink
-  let width: CGFloat
+  var ink: Ink
+  var width: CGFloat
   var points: [CGPoint]
   var text = ""
   var offset = CGPoint.zero
@@ -64,7 +72,19 @@ struct Annotation: Equatable {
     case .move: break
     case .rectangle: c.stroke(r)
     case .ellipse: c.strokeEllipse(in: r)
-    case .pencil:
+    case .number:
+      c.fillEllipse(in: r)
+      let size = min(r.width * 0.55, r.width * 1.25 / CGFloat(max(1, text.count)))
+      let textColor: Ink = [.yellow, .green, .white].contains(ink) ? .black : .white
+      TextLayout.drawNumber(text, in: r, size: size, color: textColor.color, on: c)
+    case .solid:
+      c.setShouldAntialias(false)
+      c.fill(bounds.integral.offsetBy(dx: -offset.x, dy: -offset.y))
+    case .pencil, .highlight:
+      if tool == .highlight {
+        c.setAlpha(0.38)
+        c.setLineCap(.square)
+      }
       c.addLines(between: points)
       c.strokePath()
     case .arrow:
@@ -131,23 +151,22 @@ enum Renderer {
     guard let selection else { return }
     c.saveGState()
     c.clip(to: selection.rect)
-    for mark in selection.marks { mark.draw(in: c, image: image) }
-    draft?.draw(in: c, image: image)
+    for mark in selection.marks where mark.tool != .solid { mark.draw(in: c, image: image) }
+    if draft?.tool != .solid { draft?.draw(in: c, image: image) }
+    for mark in selection.marks where mark.tool == .solid { mark.draw(in: c, image: image) }
+    if draft?.tool == .solid { draft?.draw(in: c, image: image) }
     c.restoreGState()
   }
 
-  // OCR reads unannotated pixels, except that user-drawn mosaics are always opaque.
+  // OCR reads unannotated pixels, except that user-drawn masks are always opaque.
   static func recognitionInput(_ image: CGImage, selection: Selection) async throws -> (
     CGImage, CGRect
   ) {
     try Task.checkCancellation()
     let r = selection.rect
     let masks: [CGRect] = selection.marks.compactMap { mark -> CGRect? in
-      guard mark.tool == .mosaic, let start = mark.points.first, let end = mark.points.last else {
-        return nil
-      }
-      let zone = ImageSpace.rectangle(start, end).offsetBy(dx: mark.offset.x, dy: mark.offset.y)
-        .integral.intersection(r)
+      guard mark.tool == .mosaic || mark.tool == .solid else { return nil }
+      let zone = mark.bounds.integral.intersection(r)
       return zone.isEmpty ? nil : zone
     }
     guard !masks.isEmpty else { return (image, r) }

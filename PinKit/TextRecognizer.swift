@@ -1,14 +1,34 @@
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 actor TextRecognizer {
   func recognize(_ image: CGImage, rect: CGRect) async throws -> String {
     try Task.checkCancellation()
     guard let crop = image.cropping(to: rect) else { throw CaptureError.render }
+    let png = try autoreleasepool { try Renderer.encodePNG(crop) }
+    return try await recognize(png: png)
+  }
+
+  func recognize(_ clip: Clip) async throws -> String {
+    try Task.checkCancellation()
+    guard clip.kind != .text else { throw CaptureError.render }
+    let source = try Clip.source(clip.data).image
+    guard CGImageSourceGetType(source) == UTType.png.identifier as CFString,
+      CGImageSourceGetCount(source) == 1
+    else {
+      let image = try clip.image()
+      return try await recognize(
+        image, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return try await recognize(png: clip.data)
+  }
+
+  private func recognize(png: Data) async throws -> String {
     guard let tool = Bundle.main.url(forAuxiliaryExecutable: "PinKitOCR") else {
       throw UtilityError.recognitionFailed
     }
-    let png = try autoreleasepool { try Renderer.encodePNG(crop) }
     try Task.checkCancellation()
     let process = Process()
     process.executableURL = tool
