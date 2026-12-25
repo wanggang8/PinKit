@@ -17,7 +17,7 @@ actor ScrollStitcher {
 
   static let maximumHeight = 32_768
   private let pixelLimit: Int
-  private var rows = [UInt64]()
+  private var previous: Profile?
   private var strips = [CGImage]()
   private var edge: CGImage?
   private var height = 0
@@ -36,7 +36,7 @@ actor ScrollStitcher {
     guard h >= 24, w >= 24, h <= Self.maximumHeight, w <= pixelLimit / h else {
       throw ClipboardError.tooLarge
     }
-    if let first = strips.first, w != first.width || h != rows.count {
+    if let first = strips.first, w != first.width || h != previous?.rows.count {
       throw CaptureError.displayChanged
     }
     guard status != .limit else { return nil }
@@ -48,14 +48,14 @@ actor ScrollStitcher {
 
     let next = try Self.profile(frame)
     var count = h
-    if !rows.isEmpty {
-      if rows == next {
+    if let previous {
+      if previous.rows == next.rows {
         if status == .tooFast || status == .reversed {
           return progress(direction == 0 ? .ready : direction > 0 ? .down : .up)
         }
         return nil
       }
-      guard let move = Self.offset(rows, next) else {
+      guard let move = Self.offset(previous, next) else {
         return status == .tooFast ? nil : progress(.tooFast)
       }
       let shift = move.delta
@@ -67,8 +67,8 @@ actor ScrollStitcher {
         let inset = edge?.height ?? 0
         let unchanged =
           shift < 0
-          ? rows.prefix(inset) == next.prefix(inset)
-          : rows.suffix(inset) == next.suffix(inset)
+          ? previous.rows.prefix(inset) == next.rows.prefix(inset)
+          : previous.rows.suffix(inset) == next.rows.suffix(inset)
         guard move.edge <= inset, unchanged, inset + count <= h else {
           return status == .tooFast ? nil : progress(.tooFast)
         }
@@ -122,7 +122,7 @@ actor ScrollStitcher {
     guard let thumbnail = small.makeImage() else { throw CaptureError.render }
     preview = thumbnail
     strips.append(pixels)
-    rows = next
+    previous = next
     height += count
     if height == maxHeight { return progress(.limit) }
     return progress(direction == 0 ? .ready : direction > 0 ? .down : .up)
@@ -145,8 +145,36 @@ actor ScrollStitcher {
     return result
   }
 
+  private struct Profile {
+    let rows: [UInt64]
+    let sample: CGContext
+
+    // AppKit can redraw antialiased glyphs a couple of channel levels apart.
+    // Only verify an offset already established by unique, exact row matches.
+    func resembles(_ y: Int, in other: Profile, at otherY: Int) -> Bool {
+      guard let a = sample.data, let b = other.sample.data else { return false }
+      let first = a.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+      let second = b.advanced(by: otherY * other.sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+      let inset = max(1, sample.width / 24)
+      var changed = 0
+      for x in inset..<(sample.width - inset) {
+        let i = x * 4
+        var different = false
+        for c in i..<(i + 4) where first[c] != second[c] {
+          if abs(Int(first[c]) - Int(second[c])) > 2 { return false }
+          different = true
+        }
+        if different {
+          changed += 1
+          if changed > sample.width / 16 { return false }
+        }
+      }
+      return true
+    }
+  }
+
   // Keep the vertical resolution. Ignore the margins where scroll indicators move.
-  private static func profile(_ image: CGImage) throws -> [UInt64] {
+  private static func profile(_ image: CGImage) throws -> Profile {
     let width = min(160, image.width)
     guard let sample = Renderer.bitmap(width: width, height: image.height),
       let bytes = sample.data
@@ -154,7 +182,7 @@ actor ScrollStitcher {
     sample.interpolationQuality = .none
     sample.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
     let inset = max(1, width / 24)
-    return (0..<image.height).map { y in
+    let rows = (0..<image.height).map { y in
       let line = bytes.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt32.self)
       var value: UInt64 = 0
       for x in inset..<(width - inset) {
@@ -162,11 +190,14 @@ actor ScrollStitcher {
       }
       return value
     }
+    return Profile(rows: rows, sample: sample)
   }
 
   // Unique rows vote for an offset. Repeated blank or patterned rows cannot
   // establish a match. Validate the entire overlap before accepting a seam.
-  private static func offset(_ old: [UInt64], _ new: [UInt64]) -> (delta: Int, edge: Int)? {
+  private static func offset(_ a: Profile, _ b: Profile) -> (delta: Int, edge: Int)? {
+    let old = a.rows
+    let new = b.rows
     var index: [UInt64: Int] = [:]
     for (y, line) in old.enumerated() {
       index[line] = index[line] == nil ? y : -1
@@ -185,7 +216,11 @@ actor ScrollStitcher {
     guard let body = movingRange(old, new, overlap: overlap, matches: matches) else { return nil }
     guard body.count >= 3, abs(delta) <= body.count * 4 else { return nil }
     var score = 0
-    for y in body where matches(y) { score += 1 }
+    for y in body {
+      if matches(y) || a.resembles(y + max(delta, 0), in: b, at: y + max(-delta, 0)) {
+        score += 1
+      }
+    }
     guard score * 10 >= body.count * 9 else { return nil }
     return (delta, delta > 0 ? overlap - body.upperBound : body.lowerBound)
   }

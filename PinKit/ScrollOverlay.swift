@@ -72,6 +72,12 @@ final class ScrollOverlay: ObservableObject {
     controls.onCancel = { [weak self] in self?.onCancel() }
   }
 
+  func windowBelow(at point: CGPoint) -> Int {
+    let top = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+    guard top == controls.windowNumber else { return top }
+    return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: top)
+  }
+
   func show() {
     let width = min(438, screen.width)
     let height: CGFloat = 66
@@ -154,7 +160,7 @@ private struct ScrollBar: View {
     case .ready: return tr("在选区内向上或向下滚动")
     case .down: return tr("继续向下滚动")
     case .up: return tr("继续向上滚动")
-    case .tooFast: return tr("未能拼接，回滚后慢一些")
+    case .tooFast: return tr("未接上，请往回滚一点")
     case .reversed: return tr("请沿原方向继续滚动")
     case .limit: return tr("已达上限，可保留已截内容")
     }

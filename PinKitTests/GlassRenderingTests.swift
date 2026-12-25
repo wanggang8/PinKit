@@ -7,9 +7,9 @@ import XCTest
 @testable import PinKit
 
 @MainActor
-final class GlassRenderingTests: XCTestCase {
+extension XCTestCase {
   // Capture only the synthetic window created by this test. Never request display access.
-  @discardableResult private func attach(_ window: NSWindow, _ name: String) async throws -> CGImage
+  @discardableResult func attach(_ window: NSWindow, _ name: String) async throws -> CGImage
   {
     guard #available(macOS 14.4, *) else {
       throw XCTSkip("Current-process window capture requires macOS 14.4.")
@@ -33,8 +33,9 @@ final class GlassRenderingTests: XCTestCase {
     let config = SCStreamConfiguration()
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
-    config.width = Int(window.frame.width)
-    config.height = Int(window.frame.height)
+    let size = (window.sheetParent ?? window).frame.size
+    config.width = Int(size.width)
+    config.height = Int(size.height)
     let image = try await SCScreenshotManager.captureImage(
       contentFilter: filter, configuration: config)
     XCTAssertGreaterThanOrEqual(image.width, Int(window.frame.width) - 1)
@@ -46,7 +47,10 @@ final class GlassRenderingTests: XCTestCase {
     add(shot)
     return image
   }
+}
 
+@MainActor
+final class GlassRenderingTests: XCTestCase {
   // 测试图卡上的图标区域为纯色，取笔画与底色的亮度比，避开单个极端像素。
   private func contrast(in image: CGImage, around point: CGPoint) throws -> Double {
     try contrast(
@@ -200,9 +204,11 @@ final class GlassRenderingTests: XCTestCase {
     prefs.appearance = NSAppearance(named: .aqua)
     settings.history.policy.copies = true
     settings.history.policy.external = true
+    settings.history.policy.captures = true
+    try await attach(prefs, "Privacy-Light")
     settings.history.restricted = true
     let warning = try await attach(prefs, "Privacy-Restricted")
-    try checkHint(warning, x: 33...273, y: 230...246, name: "Privacy-Restricted")
+    try checkHint(warning, x: 63...282, y: 284...301, name: "Privacy-Restricted")
     prefs.orderOut(nil)
     let tools = TextTools(clipboard)
     tools.json = "{\n  \"mode\": \"local\"\n}"

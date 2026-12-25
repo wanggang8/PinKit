@@ -38,9 +38,9 @@
 
 Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
 
-## Using PinKit 0.4.0
+## Using PinKit 0.4.1
 
-[What changed and known limitations](docs/0.4.0.md#english)
+[What changed](CHANGELOG.md) · [0.4.0 features and limitations](docs/0.4.0.md#english)
 
 - **Capture an area.** Click to select the visible rectangle of a highlighted window, or drag for a custom area. Use Tab or Shift-Tab to cycle windows and Return to select one. Tab then focuses the toolbar. Tab or Shift-Tab moves between buttons. Return activates the focused button and Esc returns to the canvas. Hold ⌥ as you release to edit even when quick copying is on. Choose **Capture Last Area** to take a fresh screenshot with the previous bounds.
 - **Edit a mark.** Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
@@ -63,7 +63,7 @@ Manual vertical scrolling works on one display. Switching apps interrupts captur
 
 Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
 
-In 0.4.0, History searches the whole text and highlights matches. Literal matches come first. Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear Unstarred** to keep favorites.
+History searches the whole text and highlights matches. Literal matches come first. Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear History**. Favorites are kept by default.
 
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
@@ -140,8 +140,8 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 - An on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated and solidly redacted areas are covered before recognition. Other annotations are ignored. The exported image still uses pixelation.
 - A clipboard marker preserves the screenshot category across restarts, including when you pin and copy the image again. Other apps may remove the marker when rewriting an image. History and pins limit full image decoding to 35,389,440 pixels (8192 × 4320) to bound memory usage.
 - **History is off by default.** Opening the panel never enables recording. Opt into screenshots and other copies separately in Settings → History & Privacy. Copies from other apps require another opt-in.
-- External monitoring normally checks twice a second and speeds up briefly after a copy. For frequent copies, enable **Detect rapid copies** in History & Privacy. It uses more energy and is off by default. Copies overwritten between checks can still be missed. Choose apps to exclude or enter bundle IDs. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
-- History lives at `~/Library/Application Support/PinKit/History/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. Clear All History permanently removes favorites too.
+- External monitoring normally checks twice a second and speeds up briefly after a copy. For frequent copies, open **Options** next to **Copies from other apps** in History & Privacy and enable **Detect rapid copies**. It uses more energy and is off by default. Copies overwritten between checks can still be missed. Use **Add Apps** in the same window to exclude apps. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
+- History lives at `~/Library/Application Support/PinKit/History/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. To delete favorites too, select **Also delete favorites** and confirm **Clear All History**.
 - Pins, recognized text and JSON drafts disappear on quit. Save important content before quitting or updating. Inspect images before sharing. Pixelation alone may leave sensitive information recoverable.
 
 </details>

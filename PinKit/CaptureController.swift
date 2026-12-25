@@ -93,7 +93,7 @@ final class CaptureController {
   private func beginScroll(_ view: CaptureView) {
     guard scrolling == nil, task == nil, !view.busy, !view.longImage,
       let selection = view.editor.selection, let area = view.selectionInScreen,
-      let screen = view.window?.screen
+      let panel = view.window, let screen = panel.screen
     else { return }
     guard !view.hasEdits else {
       notice.show(tr("请在标注前开始滚动截图"), near: view)
@@ -101,17 +101,31 @@ final class CaptureController {
     }
     let display = view.frameImage.display
     let rect = selection.rect
-    guard display.bounds == view.window?.frame else {
+    guard display.bounds == panel.frame else {
       notice.show(CaptureError.displayChanged.localizedDescription, near: view)
       return
     }
-    let session = ScrollCapture(
-      area: area, screen: screen.visibleFrame, target: previousApplication)
-    scrolling = session
-    for panel in panels { panel.close() }
-    panels.removeAll()
+    let pinsWereHidden = pins.hidden
     pins.hidden = true
     notice.dismiss()
+    // WindowServer can keep a closing capture panel hit-testable during its animation.
+    let target: ScrollTarget?
+    do {
+      target = scrollSource == nil ? try ScrollTarget.below(panel, area: area) : nil
+      guard target?.application != .current else { throw ScrollTargetError.missing }
+    } catch {
+      pins.hidden = pinsWereHidden
+      notice.show(error.localizedDescription, near: view)
+      return
+    }
+    let session = ScrollCapture(area: area, screen: screen.visibleFrame, target: target)
+    scrolling = session
+    for panel in panels {
+      panel.animationBehavior = .none
+      panel.ignoresMouseEvents = true
+      panel.close()
+    }
+    panels.removeAll()
     session.onFinish = { [weak self, weak session] result in
       guard let self, let session, self.scrolling === session else { return }
       session.close()
@@ -122,7 +136,11 @@ final class CaptureController {
         self.panels.first?.canvas.selectLongImage()
       case .failure(let error):
         self.finish()
-        self.report(error)
+        if error is ScrollTargetError {
+          self.notice.show(error.localizedDescription)
+        } else {
+          self.report(error)
+        }
       case nil:
         self.finish()
       }
@@ -260,7 +278,7 @@ final class CaptureController {
         guard let self, let panel else { return }
         for other in panels where other !== panel { other.close() }
         panels = [panel]
-        pins.hidden = false
+        if panel.canvas.purpose != .scroll { pins.hidden = false }
         if panel.canvas.purpose == .scroll {
           panel.canvas.purpose = .capture
           beginScroll(panel.canvas)

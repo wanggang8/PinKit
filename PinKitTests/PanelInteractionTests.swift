@@ -33,22 +33,6 @@ import XCTest
           charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))))
   }
 
-  private func buttons(_ root: any NSAccessibilityProtocol) -> [any NSAccessibilityProtocol] {
-    if root.accessibilityRole() == .button { return [root] }
-    return (root.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-      .flatMap { buttons($0) }
-  }
-
-  private func press(_ title: String, in window: NSWindow) throws {
-    let choices = buttons(window)
-    let labels = choices.map {
-      [$0.accessibilityLabel(), $0.accessibilityTitle()].compactMap { $0 }
-    }
-    let index = try XCTUnwrap(
-      labels.firstIndex { $0.contains(title) }, "Expected \(title) in \(labels)")
-    _ = choices[index].accessibilityPerformPress()
-  }
-
   private func click(_ window: NSWindow, at point: CGPoint, flags: NSEvent.ModifierFlags = [])
     throws
   {
@@ -79,6 +63,9 @@ import XCTest
       try await store.record(.text("test"))
       let original = try await store.list()
       try await store.star(XCTUnwrap(original.first))
+      try await store.record(.text("unstarred"))
+      let beforeCleanup = try await store.list()
+      XCTAssertEqual(beforeCleanup.count, 2)
       prefs.historyVisible = true
       let window = SettingsWindow(prefs)
       defer {
@@ -87,16 +74,25 @@ import XCTest
       }
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(200))
-      for answer in ["取消", "清除", "清空"] {
-        try click(window, at: CGPoint(x: answer == "清空" ? 170 : 65, y: 30))
+      for answer in ["取消", "清除未收藏", "清空全部历史"] {
+        try click(window, at: CGPoint(x: 60, y: 27))
         try await waitUntil { window.attachedSheet?.isKeyWindow == true }
         let dialog = try XCTUnwrap(window.attachedSheet)
-        try press(answer, in: dialog)
+        if #available(macOS 14.4, *), answer == "取消" {
+          try await attach(dialog, "ClearHistory")
+        }
+        if answer == "清空全部历史" {
+          try click(dialog, at: CGPoint(x: 28, y: 69))
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        try click(dialog, at: CGPoint(x: dialog.frame.width - (answer == "取消" ? 145 : 60), y: 32))
         try await waitUntil { window.attachedSheet == nil && window.isKeyWindow }
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(window.attachedSheet)
         let rows = try await store.list()
-        if answer != "清空" {
+        if answer == "取消" {
+          XCTAssertEqual(rows.map(\.id), beforeCleanup.map(\.id))
+        } else if answer == "清除未收藏" {
           XCTAssertEqual(rows.map(\.id), original.map(\.id))
           XCTAssertTrue(rows.first?.star == true)
         } else {
@@ -104,6 +100,31 @@ import XCTest
         }
         XCTAssertEqual(board.text, "keep")
       }
+    }
+  }
+
+  func testClipboardOptionsEditExclusionsAndRapidMode() async throws {
+    try await withPreferences { prefs, _ in
+      prefs.history.policy = HistoryPolicy(
+        copies: true, external: true, excluded: "com.apple.Safari, com.apple.TextEdit")
+      prefs.historyVisible = true
+      let window = SettingsWindow(prefs)
+      defer {
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        window.close()
+      }
+      window.makeKeyAndOrderFront(nil)
+      try await Task.sleep(for: .milliseconds(200))
+      try click(window, at: CGPoint(x: 373, y: window.frame.height - 258))
+      try await waitUntil { window.attachedSheet?.isKeyWindow == true }
+      let options = try XCTUnwrap(window.attachedSheet)
+      if #available(macOS 14.4, *) { try await attach(options, "ClipboardOptions") }
+      try click(options, at: CGPoint(x: 370, y: options.frame.height - 76))
+      try await waitUntil { prefs.history.policy.rapid == true }
+      try click(options, at: CGPoint(x: 367, y: options.frame.height - 181))
+      try await waitUntil { prefs.history.policy.exclusions == ["com.apple.textedit"] }
+      try click(options, at: CGPoint(x: 365, y: 32))
+      try await waitUntil { window.attachedSheet == nil }
     }
   }
 

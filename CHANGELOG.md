@@ -1,5 +1,14 @@
 # 更新记录 · Changelog
 
+## [0.4.1](https://github.com/wanggang8/PinKit/releases/tag/v0.4.1) · 预览版 / Preview
+
+- 修复从截图工具栏或菜单栏启动滚动截图时，拾屏可能误选自己的框选层并提示切回应用的问题。选区超出窗口时保留框选，方便调整。
+- 减少原生列表中文字边缘的细微色差造成的拼接失败。
+- 历史与隐私改为分组设置。在剪贴板选项中管理排除应用和连续复制检测。清理历史默认保留收藏。
+- Scrolling capture now identifies the window beneath the selection before dismissing the overlay. If the selection crosses a window edge, you can adjust it in place.
+- Scrolling capture tolerates small variations in how text edges are rendered in native lists.
+- History & Privacy groups recording and permission settings. Manage excluded apps and rapid monitoring under Clipboard Options. Clearing history keeps favorites by default.
+
 ## [0.4.0](https://github.com/wanggang8/PinKit/releases/tag/v0.4.0) · 预览版 / Preview
 
 - 大图贴出时按预览尺寸解码，放大后读取原图。Chrome 智能粘贴只写入已验证的空文本框。修复历史搜索框关闭时触发的自动文字检查。

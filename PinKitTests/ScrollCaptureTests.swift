@@ -60,6 +60,25 @@ private func pixels(_ image: CGImage) throws -> Data {
     XCTAssertEqual(try pixels(finished), try pixels(crop(image, from: 0, height: 600)))
   }
 
+  func testTextEdgeNoiseDoesNotPreventAJoinOrHideChangedContent() async throws {
+    let source = try page()
+    for difference in [2, 80] {
+      let stitcher = ScrollStitcher()
+      _ = try await stitcher.append(crop(source, from: 0))
+      let frame = try XCTUnwrap(Renderer.bitmap(width: 420, height: 400))
+      frame.draw(try crop(source, from: 120), in: CGRect(x: 0, y: 0, width: 420, height: 400))
+      let bytes = try XCTUnwrap(frame.data).assumingMemoryBound(to: UInt8.self)
+      for y in stride(from: 0, to: 280, by: 3) {
+        for x in 100..<106 { bytes[y * frame.bytesPerRow + x * 4 + 2] += UInt8(difference) }
+      }
+      let progress = try await stitcher.append(XCTUnwrap(frame.makeImage()))
+      XCTAssertEqual(progress?.status, difference == 2 ? .down : .tooFast)
+      let result = try await stitcher.finish()
+      let expected = try crop(source, from: 0, height: difference == 2 ? 520 : 400)
+      XCTAssertEqual(try pixels(result), try pixels(expected))
+    }
+  }
+
   func testNoFalseJoinOnBlankOrRepetitiveContent() async throws {
     let c = try XCTUnwrap(Renderer.bitmap(width: 200, height: 400))
     let s = ScrollStitcher()
@@ -303,7 +322,7 @@ extension ScrollCaptureTests {
   func testUnknownOrOwnApplicationCannotStartDisplayCapture() async throws {
     let display = try XCTUnwrap(Display.connected.first)
     let rect = CGRect(x: 0, y: 0, width: 320, height: 240)
-    for target in [nil, NSRunningApplication.current] {
+    for target in [nil, ScrollTarget(id: 1, application: .current)] {
       let session = ScrollCapture(area: rect, screen: display.bounds, target: target)
       defer { session.close() }
       let end = expectation(description: "rejected without reading the display")
@@ -338,5 +357,47 @@ extension StitchingTests {
     XCTAssertEqual(
       try pixels(crop(export, from: 0, height: 475)), try pixels(crop(image, from: 0, height: 475)))
     XCTAssertEqual(try pixels(crop(export, from: 475, height: 10)), try pixels(footer))
+  }
+}
+
+extension ScrollCaptureTests {
+  func testTargetComesFromUnderLiveCapturePanelAndNeverFromClosingAnimation() async throws {
+    let screen = try XCTUnwrap(NSScreen.main)
+    let area = CGRect(
+      x: screen.visibleFrame.midX - 190, y: screen.visibleFrame.midY - 140, width: 380, height: 280)
+    let page = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
+    let overlay = CapturePanel(frame: try testFrame())
+    page.isReleasedWhenClosed = false
+    defer {
+      overlay.close()
+      page.close()
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    page.level = .floating
+    page.orderFrontRegardless()
+    overlay.setFrame(area.insetBy(dx: -48, dy: -48), display: true)
+    overlay.makeKeyAndOrderFront(nil)
+    overlay.orderFrontRegardless()
+    let center = CGPoint(x: area.midX, y: area.midY)
+    for _ in 0..<40 {
+      if NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) == overlay.windowNumber,
+        NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: overlay.windowNumber)
+          == page.windowNumber
+      { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertEqual(
+      NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0), overlay.windowNumber)
+    let target = try ScrollTarget.below(overlay, area: area.insetBy(dx: 10, dy: 10))
+    XCTAssertEqual(target.id, page.windowNumber)
+    XCTAssertEqual(target.application, .current)
+    XCTAssertThrowsError(try ScrollTarget.below(overlay, area: area.insetBy(dx: -20, dy: 0))) {
+      error in
+      guard case ScrollTargetError.outside = error else {
+        return XCTFail("expected area outside window, got \(error)")
+      }
+    }
+    overlay.close()
+    XCTAssertEqual(target.id, page.windowNumber)
   }
 }

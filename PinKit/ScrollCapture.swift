@@ -2,8 +2,40 @@ import AppKit
 @preconcurrency import ScreenCaptureKit
 import VideoToolbox
 
-private struct ScrollTargetUnavailable: LocalizedError {
-  var errorDescription: String? { tr("请切回要滚动的应用，再开始滚动截图。") }
+enum ScrollTargetError: LocalizedError {
+  case missing, changed, outside, inactive, switched
+
+  var errorDescription: String? {
+    switch self {
+    case .missing: tr("请在要滚动的窗口内重新框选。")
+    case .switched: tr("应用已切换，滚动截图已停止。")
+    case .changed: tr("原窗口已移动或被遮挡，请重新框选。")
+    case .outside: tr("选区超出了窗口，请只框选窗口内可滚动的内容。")
+    case .inactive: tr("无法激活选中的窗口，请先点一下该窗口再框选。")
+    }
+  }
+}
+
+struct ScrollTarget {
+  let id: Int
+  let application: NSRunningApplication
+
+  @MainActor static func below(_ panel: NSWindow, area: CGRect) throws -> ScrollTarget {
+    let center = CGPoint(x: area.midX, y: area.midY)
+    let id = NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: panel.windowNumber)
+    guard id > 0, let windowID = CGWindowID(exactly: id),
+      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
+      let row = info.first, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+      let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+      let bounds = row[kCGWindowBounds as String] as? [String: Any],
+      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+      let primary = NSScreen.screens.first
+    else { throw ScrollTargetError.missing }
+    let region = CGRect(
+      x: area.minX, y: primary.frame.maxY - area.maxY, width: area.width, height: area.height)
+    guard frame.insetBy(dx: -1, dy: -1).contains(region) else { throw ScrollTargetError.outside }
+    return ScrollTarget(id: id, application: app)
+  }
 }
 
 private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
@@ -44,8 +76,8 @@ final class ScrollCapture {
   private func applicationSource(_ display: Display, _ rect: CGRect) async throws -> (
     SCContentFilter, SCStreamConfiguration
   ) {
-    guard let target, target != .current, !target.isTerminated else {
-      throw ScrollTargetUnavailable()
+    guard let target, target.application != .current, !target.application.isTerminated else {
+      throw ScrollTargetError.changed
     }
     let content = try await SCShareableContent.excludingDesktopWindows(
       false, onScreenWindowsOnly: true)
@@ -54,15 +86,16 @@ final class ScrollCapture {
     else { throw CaptureError.displayChanged }
     guard
       let window = content.windows.first(where: {
-        Int($0.windowID) == windowID && $0.owningApplication?.processID == target.processIdentifier
+        Int($0.windowID) == target.id
+          && $0.owningApplication?.processID == target.application.processIdentifier
       })
-    else { throw ScrollTargetUnavailable() }
+    else { throw ScrollTargetError.changed }
     let filter = SCContentFilter(display: screen, including: [window])
     let config = SCStreamConfiguration()
     config.sourceRect = Self.sourceRect(pixels: rect, scale: CGFloat(filter.pointPixelScale))
     let region = config.sourceRect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
     guard window.frame.insetBy(dx: -1, dy: -1).contains(region) else {
-      throw ScrollTargetUnavailable()
+      throw ScrollTargetError.outside
     }
     config.width = Int(rect.width)
     config.height = Int(rect.height)
@@ -74,9 +107,8 @@ final class ScrollCapture {
     pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
   }
 
-  private let target: NSRunningApplication?
+  private let target: ScrollTarget?
   private let center: CGPoint
-  private var windowID: Int?
   private let feed = ScrollFrames()
   private let stitcher = ScrollStitcher()
   private let overlay: ScrollOverlay
@@ -84,7 +116,7 @@ final class ScrollCapture {
   private var task: Task<Void, Never>?
   var onFinish: (Result<CGImage, Error>?) -> Void = { _ in }
 
-  init(area: CGRect, screen: CGRect, target: NSRunningApplication? = nil) {
+  init(area: CGRect, screen: CGRect, target: ScrollTarget? = nil) {
     self.target = target
     center = CGPoint(x: area.midX, y: area.midY)
     overlay = ScrollOverlay(area: area, screen: screen)
@@ -94,22 +126,25 @@ final class ScrollCapture {
 
   private func checkFocus() throws {
     try Task.checkCancellation()
-    if let target, NSWorkspace.shared.frontmostApplication != target { throw CancellationError() }
-    if let windowID, NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) != windowID {
-      throw ScrollTargetUnavailable()
+    guard let target else { return }
+    guard NSWorkspace.shared.frontmostApplication == target.application else {
+      throw ScrollTargetError.switched
+    }
+    if overlay.windowBelow(at: center) != target.id {
+      throw ScrollTargetError.changed
     }
   }
 
   private func handOff() async throws {
     try Task.checkCancellation()
-    guard let target, target != .current else { return }
+    guard let target = target?.application, target != .current else { return }
     let workspace = NSWorkspace.shared
     if workspace.frontmostApplication == .current {
       NSApp.yieldActivation(to: target)
-      guard target.activate() else { throw ScrollTargetUnavailable() }
+      guard target.activate() else { throw ScrollTargetError.inactive }
       let deadline = ContinuousClock.now + .seconds(1)
       while workspace.frontmostApplication == .current || workspace.frontmostApplication == nil {
-        guard ContinuousClock.now < deadline else { throw ScrollTargetUnavailable() }
+        guard ContinuousClock.now < deadline else { throw ScrollTargetError.inactive }
         try await Task.sleep(for: .milliseconds(16))
       }
     }
@@ -122,15 +157,12 @@ final class ScrollCapture {
   @objc private func targetResigned(_ notification: Notification) {
     guard
       let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-      app == target
+      app == target?.application
     else { return }
-    interrupt(CancellationError())
+    interrupt(ScrollTargetError.switched)
   }
 
   func start(display: Display, rect: CGRect, source: Source? = nil) {
-    if source == nil {
-      windowID = NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0)
-    }
     overlay.show()
     task = Task {
       do {
@@ -181,7 +213,7 @@ final class ScrollCapture {
 
   func interrupt(_ error: Error) {
     if !overlay.hasFrame {
-      onFinish(nil)
+      onFinish(.failure(error))
     } else {
       feed.input.finish(throwing: error)
     }
