@@ -287,3 +287,19 @@ extension HistoryPersistenceTests {
     }
   }
 }
+
+extension HistoryPersistenceTests {
+  func testFreshHistoryDirectoryIsPrivateAndCreatedOnDemand() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("History")
+    let url = folder.appendingPathComponent("history.sqlite")
+    let store = HistoryStore(url: url)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    try await store.record(.text("test"))
+    let attrs = try FileManager.default.attributesOfItem(atPath: folder.path)
+    XCTAssertEqual(attrs[.posixPermissions] as? Int, 0o700)
+    let rows = try await HistoryStore(url: url).list()
+    XCTAssertEqual(rows.map(\.title), ["test"])
+  }
+}

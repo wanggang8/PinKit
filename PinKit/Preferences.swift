@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 final class Preferences: ObservableObject {
+  static let appDefaults = UserDefaults(suiteName: "io.github.wanggang8.PinKit.preferences")!
   private let defaults: UserDefaults
   let shortcut = GlobalShortcut()
   let history: HistoryService
@@ -23,10 +24,10 @@ final class Preferences: ObservableObject {
   }
 
   init(
-    defaults: UserDefaults = .standard, clipboard: Clipboard = Clipboard(),
+    defaults: UserDefaults = Preferences.appDefaults, clipboard: Clipboard = Clipboard(),
     store: HistoryStore? = nil
   ) {
-    let url = URL.applicationSupportDirectory.appending(path: "PinKit/history.sqlite")
+    let url = URL.applicationSupportDirectory.appending(path: "PinKit/History/history.sqlite")
     history = HistoryService(
       defaults: defaults, clipboard: clipboard, store: store ?? HistoryStore(url: url))
     self.defaults = defaults
@@ -187,7 +188,7 @@ struct SettingsView: View {
         general
       }
     }.padding(.top, 18).frame(
-      width: 484, height: settings.historyVisible ? 420 : 542, alignment: .top
+      width: 484, height: 542, alignment: .top
     )
     .background(Color(nsColor: .windowBackgroundColor))
   }

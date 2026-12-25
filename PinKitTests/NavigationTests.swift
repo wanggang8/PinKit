@@ -318,3 +318,47 @@ extension NavigationTests {
     }
   }
 }
+
+extension NavigationTests {
+  func testSmartPasteOpensOnceAndCancelsPendingInspection() async throws {
+    try await withApp { app, prefs, board in
+      let service = prefs.history.smartPaste
+      let host = SmartPaste.Application(pid: 70123, bundleID: "test.editor")
+      let field = PasteTarget(
+        window: AXUIElementCreateApplication(10), field: AXUIElementCreateApplication(11),
+        selection: NSRange(location: 0, length: 0))
+      service.enabled = true
+      service.trusted = { true }
+      service.allowsTarget = { _ in true }
+      service.frontmost = { host }
+      service.secureInput = { false }
+      var pause: CheckedContinuation<PasteTarget?, Never>?
+      service.inspect = { _ in await withCheckedContinuation { pause = $0 } }
+      let menu = try XCTUnwrap(app.status.menu)
+      let index = try XCTUnwrap(
+        menu.items.firstIndex { $0.representedObject as? Command == .history })
+      let panel = { @MainActor in
+        NSApp.windows.compactMap { $0 as? HistoryWindow }.first { $0.isVisible }
+      }
+      menu.performActionForItem(at: index)
+      for _ in 0..<50 where pause == nil { try await Task.sleep(for: .milliseconds(10)) }
+      let resume = try XCTUnwrap(pause)
+      menu.performActionForItem(at: index)
+      resume.resume(returning: field)
+      await Task.yield()
+      XCTAssertNil(panel())
+      service.inspect = { _ in field }
+      try await prefs.history.store.record(.text("test"))
+      menu.performActionForItem(at: index)
+      for _ in 0..<50 where panel()?.model.loading != false {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let window = try XCTUnwrap(panel())
+      XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+      XCTAssertTrue(window.model.willPaste(window.model.current))
+      menu.performActionForItem(at: index)
+      XCTAssertNil(panel())
+      XCTAssertEqual(board.writes, 0)
+    }
+  }
+}

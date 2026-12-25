@@ -23,6 +23,7 @@ struct HistoryPolicy: Codable, Equatable {
 @MainActor final class HistoryService: NSObject, ObservableObject {
   let store: HistoryStore
   let clipboard: Clipboard
+  let smartPaste: SmartPaste
   private let defaults: UserDefaults
   private var timer: Timer?
   private var count = 0
@@ -52,6 +53,7 @@ struct HistoryPolicy: Codable, Equatable {
   init(defaults: UserDefaults, clipboard: Clipboard, store: HistoryStore) {
     self.store = store
     self.defaults = defaults
+    smartPaste = SmartPaste(defaults: defaults)
     self.clipboard = clipboard
     if let data = defaults.data(forKey: "historyPolicy") {
       do { policy = try JSONDecoder().decode(HistoryPolicy.self, from: data) } catch {
@@ -72,6 +74,7 @@ struct HistoryPolicy: Codable, Equatable {
   }
 
   @objc private func sleep() {
+    smartPaste.invalidate()
     sleeping = true
     configureObservation()
   }
@@ -185,6 +188,7 @@ struct HistoryPolicy: Codable, Equatable {
   }
 
   func clear() async {
+    smartPaste.invalidate()
     cancelWrites()
     if timer != nil { count = clipboard.board.changeCount }
     onClear()
@@ -195,6 +199,7 @@ struct HistoryPolicy: Codable, Equatable {
   }
 
   func stop() {
+    smartPaste.invalidate()
     cancelConversion()
     stopObserving()
   }

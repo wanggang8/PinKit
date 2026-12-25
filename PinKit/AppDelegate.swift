@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let resultItem = NSMenuItem(
     title: "", action: #selector(editResult), keyEquivalent: "")
   private var historyWindow: HistoryWindow?
+  private var openingHistory: Task<Void, Never>?
   private var pins: PinBoard!
   private let resumeItem = NSMenuItem(
     title: "", action: #selector(resume), keyEquivalent: "")
@@ -33,16 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !ProcessInfo.processInfo.environment.keys.contains("XCTestConfigurationFilePath") else {
       return
     }
-    LanguageSettings.shared.load(from: .standard)
+    LanguageSettings.shared.load(from: Preferences.appDefaults)
     configure(preferences: Preferences())
     if let message = settings.message {
       session.notice.show(message)
-    } else if !UserDefaults.standard.bool(forKey: "didShowShortcutHint") {
+    } else if !Preferences.appDefaults.bool(forKey: "didShowShortcutHint") {
       let hints = [Command.history, .capture].compactMap { command in
         settings.shortcut.active(command).map { command.name + " " + $0.label }
       }
       if !hints.isEmpty { session.notice.show(hints.joined(separator: "   ·   ")) }
-      UserDefaults.standard.set(true, forKey: "didShowShortcutHint")
+      Preferences.appDefaults.set(true, forKey: "didShowShortcutHint")
     }
   }
 
@@ -149,13 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func openScreenPrivacy() {
-    guard
-      let url = URL(
-        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
-      NSWorkspace.shared.open(url)
-    else {
-      session.notice.show(tr("请在系统设置的「隐私与安全性」中打开录屏权限。"))
-      return
+    if !PrivacyPane.screen.open() {
+      session.notice.show(tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.screen.name))
     }
   }
 
@@ -214,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func openSettings() {
+    cancelHistoryAction()
     session.cancelRecognition()
     toolPanel?.close()
     historyWindow?.close()
@@ -227,25 +224,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func runCommand(_ sender: NSMenuItem) {
     if let command = sender.representedObject as? Command { run(command) }
   }
+  private func cancelHistoryAction() {
+    openingHistory?.cancel()
+    openingHistory = nil
+    settings.history.smartPaste.invalidate()
+  }
+
   private func showHistory() {
+    let pending = openingHistory != nil
+    cancelHistoryAction()
+    if pending { return }
     if let historyWindow {
       historyWindow.close()
       return
     }
-    let window = HistoryWindow(history: settings.history, pins: pins)
+    let paste = settings.history.smartPaste
+    guard paste.enabled, let app = paste.frontmost(),
+      app.pid != ProcessInfo.processInfo.processIdentifier
+    else {
+      presentHistory()
+      return
+    }
+    openingHistory = Task { [weak self] in
+      let destination = await paste.prepare(for: app)
+      guard let self, !Task.isCancelled else { return }
+      openingHistory = nil
+      guard paste.frontmost() == app else { return }
+      presentHistory(preserveFocus: true, destination: destination)
+    }
+  }
+
+  private func presentHistory(
+    preserveFocus: Bool = false, destination: SmartPaste.Destination? = nil
+  ) {
+    let window = HistoryWindow(history: settings.history, pins: pins, preserveFocus: preserveFocus)
     historyWindow = window
+    window.model.destination = destination
+    window.model.notify = { [weak self] in self?.session.notice.show($0) }
     window.model.openPrivacy = { [weak self] in
       self?.settings.historyVisible = true
       self?.openSettings()
     }
     window.onClose = { [weak self] in self?.historyWindow = nil }
-    NSApp.activate(ignoringOtherApps: true)
+    if !preserveFocus { NSApp.activate(ignoringOtherApps: true) }
     window.makeKeyAndOrderFront(nil)
   }
 
   @objc private func editResult() { showTool(json: false) }
 
   private func showTool(json: Bool) {
+    cancelHistoryAction()
     session.cancelRecognition()
     historyWindow?.close()
     toolPanel?.close()
@@ -263,7 +291,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     session.notice.dismiss()
     toolPanel?.close()
     preferencesWindow?.close()
-    if command != .history { historyWindow?.close() }
+    if command != .history {
+      cancelHistoryAction()
+      historyWindow?.close()
+    }
     switch command {
     case .capture: session.start()
     case .scroll: session.start(.scroll)
@@ -293,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     NotificationCenter.default.removeObserver(self, name: LanguageSettings.changed, object: nil)
+    openingHistory?.cancel()
     session?.finish()
     settings?.history.stop()
     settings?.shortcut.stop()

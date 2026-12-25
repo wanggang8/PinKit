@@ -140,3 +140,11 @@ One optimized stitching probe used 48 overlapping 1440 × 1440 text frames, movi
 独立 Release 应用保持默认快捷键和关闭历史的状态。预热 30 秒，之后 120 秒内采样 7 次。物理内存 13.96–14.19 MB，进程累计 CPU 用时显示值从 0.09 秒变为 0.10 秒，包空闲唤醒计数增量为 0。其他测试进程未计入。
 
 An isolated Release app with default shortcuts and history off used 13.96–14.19 MB across seven samples over two minutes after a 30-second warm-up. Reported CPU time advanced by 0.01 seconds and package idle wakeups did not increase.
+
+## 0.3.13 (19) · 2026-12-25
+
+Apple M4 Pro、macOS 27.3。本机签名 Release 构建保留两个默认快捷键，关闭历史和智能粘贴。预热 30 秒后每 20 秒采样一次。两分钟的 7 个物理内存读数为 13.98–14.14 MB，进程累计 CPU 用时从 0.08 秒增加到 0.09 秒，包空闲唤醒增量为 0。主动截图、识字和展开历史面板时的占用不在此次采样范围内。
+
+完整回归 162 项通过，零失败、零跳过。核心测试单独执行 70 项通过，期间出现一次线程优先级等待警告。主程序与识字程序均启用强化运行时，仅识字程序启用 App Sandbox。智能粘贴的真实快捷键测试使用「文本编辑」，详见[验收记录](smart-paste.md)。
+
+On an Apple M4 Pro running macOS 27.3, the locally signed Release build used both default shortcuts with history and Smart Paste off. After 30 seconds of warm-up, seven samples over two minutes measured 13.98–14.14 MB of physical memory. Reported CPU time increased by 0.01 seconds. Package idle wakeups did not increase. This run did not measure active use. All 162 tests passed without skips. The separate 70-test core suite passed with a priority inversion warning. Cross-app Smart Paste was verified in TextEdit only.

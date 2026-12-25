@@ -23,7 +23,7 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 
 Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the pointer still. Tests briefly show windows and register shortcuts. Review skips separately. For visual changes, check light, dark, Reduce Transparency and Increase Contrast.
 
-The embedded PinKitOCR executable inherits the app sandbox. Its only entitlements are App Sandbox and Inherit. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
+For standalone build 19 the main app uses Hardened Runtime without App Sandbox. PinKitOCR has its own sandbox with only the App Sandbox entitlement and an embedded Info.plist. Test both the helper on its own and the parent-to-helper pipe. Do not add the Inherit entitlement to this build. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
 
 ## 发布 · Releases
 

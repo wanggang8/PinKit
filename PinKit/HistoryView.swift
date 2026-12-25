@@ -1,6 +1,64 @@
 import Carbon.HIToolbox
 import SwiftUI
 
+private struct PermissionSettings: View {
+  @ObservedObject var paste: SmartPaste
+  @ObservedObject private var language = LanguageSettings.shared
+  @State private var trusted = false
+  @State private var screen = false
+  @State private var failed: PrivacyPane?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Toggle(tr("智能粘贴历史文字"), isOn: $paste.enabled)
+        Spacer()
+        if paste.enabled { link(.appControl) }
+      }
+      if paste.enabled && !trusted {
+        Text(
+          PrivacyPane.granular
+            ? tr("当前仅复制。点「＋」选取拾屏，再按应用授权。无需允许控制整台 Mac。")
+            : tr("需要辅助功能权限，当前仅复制。")
+        )
+        .foregroundStyle(Color.issueText)
+      } else {
+        Text(tr("仅粘贴到原输入框。无法确认时只复制，按住 ⌥ 可仅复制。"))
+          .foregroundStyle(Color.supportingText)
+      }
+      Divider()
+      HStack {
+        Text(screen ? tr("截图权限已开启") : tr("当前拾屏未获得录屏权限"))
+          .foregroundStyle(screen ? Color.primary : Color.issueText)
+        Spacer()
+        link(.screen)
+      }
+      if !screen {
+        Text(tr("允许拾屏录屏后重新打开。若已开启仍无效，请核对授权的是「应用程序」里的当前版本。"))
+          .foregroundStyle(Color.supportingText)
+      }
+      if let failed {
+        Text(tr("请在系统设置的隐私与安全中打开「%@」。", failed.name))
+          .foregroundStyle(Color.issueText)
+      }
+    }.font(.callout).fixedSize(horizontal: false, vertical: true)
+      .onAppear { refresh() }
+      .onChange(of: paste.enabled) { _, _ in refresh() }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      ) { _ in refresh() }
+  }
+
+  private func link(_ pane: PrivacyPane) -> some View {
+    Button(pane.name) { failed = pane.open() ? nil : pane }
+  }
+
+  private func refresh() {
+    trusted = paste.enabled && paste.trusted()
+    screen = CGPreflightScreenCaptureAccess()
+  }
+}
+
 struct HistorySettings: View {
   @ObservedObject private var language = LanguageSettings.shared
   @ObservedObject var history: HistoryService
@@ -31,6 +89,8 @@ struct HistorySettings: View {
             }.padding(6)
           }.fixedSize(horizontal: false, vertical: true)
           Toggle(tr("暂停全部记录"), isOn: $history.policy.paused)
+          Divider()
+          PermissionSettings(paste: history.smartPaste)
           if let issue = history.issue { Text(issue).foregroundStyle(Color.issueText) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
       }
@@ -71,6 +131,11 @@ enum HistoryFilter: String, CaseIterable {
   let pins: PinBoard
   var dismiss: () -> Void = {}
   var openPrivacy: () -> Void = {}
+  var notify: (String) -> Void = { _ in }
+  @Published var destination: SmartPaste.Destination?
+  func willPaste(_ row: HistoryRow?) -> Bool {
+    row?.kind == .text && destination != nil && history.smartPaste.enabled
+  }
   private var cached: (locale: Locale, rows: [HistoryRow])?
   @Published private(set) var rows: [HistoryRow] = [] { didSet { cached = nil } }
   @Published var query = "" { didSet { resetSelection() } }
@@ -128,6 +193,7 @@ enum HistoryFilter: String, CaseIterable {
   }
   func close() {
     active = false
+    destination = nil
     undoItem = nil
     rows = []
     selected = nil
@@ -141,7 +207,7 @@ enum HistoryFilter: String, CaseIterable {
   }
 
   enum Action { case copy, pin, star, remove }
-  func act(_ action: Action, on row: HistoryRow?) async {
+  func act(_ action: Action, on row: HistoryRow?, copyOnly: Bool = false) async {
     let visible = results
     guard active, !working, let id = row?.id, let index = visible.firstIndex(where: { $0.id == id })
     else {
@@ -160,10 +226,21 @@ enum HistoryFilter: String, CaseIterable {
         if action == .copy {
           guard change == history.clipboard.board.changeCount else { throw ClipboardError.changed }
           try history.clipboard.copy(clip)
+          let target = copyOnly ? nil : destination
+          let written = history.clipboard.ownChange
+          dismiss()
+          guard let target, let written, let text = clip.text else { return }
+          let outcome = await history.smartPaste.deliver(
+            text, to: target, clipboard: history.clipboard, change: written)
+          switch outcome {
+          case .inserted, .cancelled: break
+          case .copied: notify(tr("已复制，未自动粘贴"))
+          case .uncertain: notify(tr("已复制，请检查原输入框"))
+          }
         } else {
           try pins.pin(clip)
+          dismiss()
         }
-        dismiss()
       case .star:
         try await history.store.star(row)
         if let i = rows.firstIndex(where: { $0.id == row.id }) { rows[i].star.toggle() }
@@ -342,7 +419,12 @@ struct HistoryView: View {
             Text(tr("已从历史移除"))
             Button(tr("撤销")) { Task { await model.undo() } }
           } else if !results.isEmpty {
-            Text(tr("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制")).foregroundStyle(Color.supportingText)
+            Text(
+              model.willPaste(model.current)
+                ? tr("单击或回车粘贴   ·   ⌥ 仅复制   ·   ↑ ↓ 预览")
+                : tr("单击或回车复制   ·   ↑ ↓ 预览   ·   ⌘1–9 快速复制")
+            )
+            .foregroundStyle(Color.supportingText)
           }
           Spacer()
           if !history.policy.enabled {
@@ -377,7 +459,9 @@ struct HistoryView: View {
   private func entry(_ row: HistoryRow) -> some View {
     HStack(spacing: 6) {
       Button {
-        Task { await model.act(.copy, on: row) }
+        let copyOnly = (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(
+          .option)
+        Task { await model.act(.copy, on: row, copyOnly: copyOnly) }
       } label: {
         HStack {
           if row.kind == .text {
@@ -398,7 +482,7 @@ struct HistoryView: View {
           }
           Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, minHeight: 51, alignment: .leading).contentShape(Rectangle())
-      }.buttonStyle(.plain).help(tr("复制并关闭"))
+      }.buttonStyle(.plain).help(model.willPaste(row) ? tr("粘贴到原输入框，⌥ 仅复制") : tr("复制并关闭"))
       if row.kind != .text { icon("pin", tr("直接贴图"), .pin, row) }
       icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
       icon("trash", tr("移除"), .remove, row)
@@ -426,11 +510,13 @@ struct HistoryView: View {
 final class HistoryWindow: NSPanel, NSWindowDelegate {
   let model: HistoryModel
   var onClose: () -> Void = {}
-  init(history: HistoryService, pins: PinBoard) {
+  init(history: HistoryService, pins: PinBoard, preserveFocus: Bool = false) {
     let model = HistoryModel(history: history, pins: pins)
     self.model = model
+    var style: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
+    if preserveFocus { style.insert(.nonactivatingPanel) }
     super.init(
-      contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered,
+      contentRect: .zero, styleMask: style, backing: .buffered,
       defer: false)
     NotificationCenter.default.addObserver(
       self, selector: #selector(refreshLanguage), name: LanguageSettings.changed, object: nil)
@@ -471,9 +557,9 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     }
     if event.type == .keyDown && !event.isARepeat
       && (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter)
-      && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+      && event.modifierFlags.intersection([.command, .control, .shift]).isEmpty
     {
-      activate(model.current)
+      activate(model.current, copyOnly: event.modifierFlags.contains(.option))
       return
     }
     if event.type == .keyDown,
@@ -495,8 +581,8 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     }
     super.sendEvent(event)
   }
-  private func activate(_ row: HistoryRow?) {
-    Task { await model.act(.copy, on: row) }
+  private func activate(_ row: HistoryRow?, copyOnly: Bool = false) {
+    Task { await model.act(.copy, on: row, copyOnly: copyOnly) }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,

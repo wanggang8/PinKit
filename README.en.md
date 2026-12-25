@@ -21,7 +21,7 @@
 ## Why PinKit
 
 - **Two shortcuts to remember.** Press <kbd>⇧⌘2</kbd> to capture or <kbd>⇧⌘1</kbd> to open History. Pin images, recognize text and pick colors with the mouse.
-- **Native and lightweight.** Built with Swift, AppKit and SwiftUI, with no third-party runtime. PinKit used about **15 MB at idle** in [local tests](docs/performance.md). The text recognition helper starts on demand and exits when done.
+- **Native and lightweight.** Built with Swift, AppKit and SwiftUI, with no third-party runtime. PinKit used about **14 MB at idle** in [local tests](docs/performance.md). The text recognition helper starts on demand and exits when done.
 - **Read text offline.** Copy text from a selection with Apple Vision. No account or image upload is required. PinKit covers pixelated areas with a solid fill before recognition.
 - **History is opt-in.** Choose whether to keep screenshots and other copies separately. PinKit polls the system clipboard only when you also enable recording from other apps.
 - **At home on macOS.** Switch between English and Simplified Chinese instantly. PinKit follows your appearance and Reduce Transparency settings. Floating controls use Liquid Glass on macOS 26 and later when display settings allow.
@@ -54,6 +54,12 @@ Choose what to keep in Settings → History & Privacy. Once recording is on, pre
 
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
+**Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only.
+
+On macOS 27.3 or later, go to System Settings → Privacy & Security → System & App Protection Override. Click +, select PinKit from Applications and choose only the apps you need. On earlier releases, use Accessibility. [Apple’s permission guide](https://support.apple.com/en-us/149699).
+
+Images, secure fields, recognized terminals and unverified targets get a copy only. System permissions and the destination app can restrict this feature. When the footer says “copy”, use ⌘V yourself. If prompted to check the original field, verify the result before pasting again. See the [design and verification notes](docs/smart-paste.md).
+
 <p align="center">
   <img src="docs/history-en.png" width="650" alt="History in dark mode with a starred chart, distance and HEX value on the left and a preview on the right" />
 </p>
@@ -61,9 +67,9 @@ The × in the search field clears your query and keeps the current category. Esc
 <details>
 <summary>How was idle usage measured?</summary>
 
-An isolated Release build of 0.3.11 (15) ran on an Apple M4 Pro Mac with macOS 27.3, both default shortcuts enabled and history off. After a 30-second warm-up, we sampled every 20 seconds. In the latest two-minute run, seven readings showed **14.70–14.78 MB** of physical memory. Reported CPU time increased by about **0.01 seconds**.
+A locally signed Release build of 0.3.13 (19) ran on an Apple M4 Pro Mac with macOS 27.3, both default shortcuts enabled and history and Smart Paste off. After a 30-second warm-up, we sampled every 20 seconds. In the latest two-minute run, seven readings showed **13.98–14.14 MB** of physical memory. Reported CPU time increased by about **0.01 seconds**.
 
-Capture, pins and text recognition use more memory. In a stress test with three 4K pins, 100 history previews and text recognition, the app and its helper reached a combined sampled peak of about **315 MB**. [See workloads, limitations and reproduction steps](docs/performance.md).
+Capture, pins and text recognition use more memory. In a 0.3.11 stress test with three 4K pins, 100 history previews and text recognition, the app and its helper reached a combined sampled peak of about **315 MB**. [See workloads, limitations and reproduction steps](docs/performance.md).
 
 </details>
 
@@ -72,6 +78,10 @@ Capture, pins and text recognition use more memory. In a stress test with three 
 Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder in your menu bar. Grant Screen Recording permission and reopen PinKit before your first capture. Check the installation notes below before installing or updating.
 
 To open PinKit automatically, enable **Launch at login** in Settings → General & Shortcuts. This is off by default. If macOS needs approval, choose Open System Settings to review Login Items.
+
+> **Before updating to 0.3.13**  This version starts with fresh settings and history. It neither imports nor deletes previous data. Reconfigure any custom shortcuts and recording preferences after updating. History and Smart Paste are off by default.
+>
+> To support Smart Paste across apps, the main app runs without App Sandbox and has broader local file access. Hardened Runtime remains enabled and the OCR helper runs in a separate sandbox. Turning off Smart Paste does not restore the main app’s sandbox.
 
 <details>
 <summary><strong>Install, verify and grant permissions</strong></summary>
@@ -114,11 +124,11 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 <details>
 <summary><strong>History and privacy</strong></summary>
 
-- In 0.3.11, an on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated areas are covered with a solid fill before recognition. Other annotations are ignored. The exported image still uses pixelation.
+- An on-demand OCR helper receives only the selection through a memory pipe and exits after recognition. Pixelated areas are covered with a solid fill before recognition. Other annotations are ignored. The exported image still uses pixelation.
 - A clipboard marker preserves the screenshot category across restarts, including when you pin and copy the image again. Other apps may remove the marker when rewriting an image. History and pins limit full image decoding to 35,389,440 pixels (8192 × 4320) to bound memory usage.
 - **History is off by default.** Opening the panel never enables recording. Opt into screenshots and other copies separately in Settings → History & Privacy. Copies from other apps require another opt-in.
 - External monitoring checks for changes about once a second and can miss rapid copies. You can exclude apps by bundle ID. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
-- History lives in the sandbox at `Application Support/PinKit/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. Clear All History permanently removes favorites too.
+- History lives at `~/Library/Application Support/PinKit/History/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. Clear All History permanently removes favorites too.
 - Pins, recognized text and JSON drafts disappear on quit. Save important content before quitting or updating. Inspect images before sharing. Pixelation alone may leave sensitive information recoverable.
 
 </details>
@@ -132,7 +142,7 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 
 **Why did macOS request permission again after an update?** Public builds 0.3.8 and 0.3.9 used ad hoc signing. macOS checks [code identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), so even a different build of the same version can require permission again. Moving to a persistent signing identity can also cause a one-time prompt.
 
-Save drafts, quit the old version, replace it in Applications and launch the new copy. Leave existing grants in place. If capture still fails after a restart despite the switch being on, make sure only one copy is running. Only if the grant remains stale, remove PinKit from the Screen Recording list, add the current copy and relaunch it.
+Save drafts, quit the old version, replace it in Applications and launch the new copy. Local and GitHub signing identities differ. Switching between them can require a new grant even when the version is unchanged. Check the running copy’s screen recording status under Settings → History & Privacy. Leave existing grants in place. If capture still fails after a restart despite the switch being on, make sure only one copy is running. Only if the grant remains stale, remove PinKit from the Screen Recording list, add the current copy and relaunch it.
 
 Preview testing is still limited for permission changes, the native save dialog and memory recovery after heavy OCR use.
 

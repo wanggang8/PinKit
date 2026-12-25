@@ -1,5 +1,13 @@
 # 更新记录 · Changelog
 
+## 0.3.13 · 未发布 / Unreleased
+
+- 主程序使用强化运行时，不启用 App Sandbox。识字进程独立沙盒。新建偏好与历史，不迁移旧版数据。修正文本编辑中可写文本域缺少 AXEnabled 时的误判。
+- Hardened Runtime stays enabled. The main app runs outside App Sandbox, and OCR uses a dedicated sandbox. Fresh preferences and history are kept separate. Writable text areas can omit AXEnabled.
+
+- 实验性智能粘贴默认关闭。确认历史文字时检查原始焦点和选区。按住 ⌥ 单击或按 ⌥ 回车仅复制。图片仍只复制。
+- Experimental Smart Paste is opt-in. PinKit checks the original field and selection before inserting text from History. Option-click or Option-Return copies only. Images retain copy-only behavior.
+
 ## [0.3.12](https://github.com/wanggang8/PinKit/releases/tag/v0.3.12) · 预览版 / Preview
 
 - 新增手动滚动截图。选区内向上或向下滚动，实时预览，完成后可滚动查看并标注长图。

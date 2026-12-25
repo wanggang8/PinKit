@@ -49,11 +49,13 @@ import XCTest
     _ = choices[index].accessibilityPerformPress()
   }
 
-  private func click(_ window: NSWindow, at point: CGPoint) throws {
+  private func click(_ window: NSWindow, at point: CGPoint, flags: NSEvent.ModifierFlags = [])
+    throws
+  {
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       let event = try XCTUnwrap(
         NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
+          with: type, location: point, modifierFlags: flags,
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
       NSApp.postEvent(event, atStart: false)
@@ -428,6 +430,68 @@ extension PanelInteractionTests {
       try key(kVK_Escape, "\u{1b}", in: panel)
       try await waitUntil { !panel.isVisible }
       XCTAssertEqual(board.writes, 0)
+    }
+  }
+}
+
+extension PanelInteractionTests {
+  func testSmartPasteUsesOnlyExplicitConfirmationAndHonorsOption() async throws {
+    enum Choice: CaseIterable { case click, optionClick, enter, optionEnter, number, cancel }
+    try await withPreferences { prefs, board in
+      let history = prefs.history
+      let paste = history.smartPaste
+      let app = SmartPaste.Application(pid: 70123, bundleID: "test.editor")
+      let field = PasteTarget(
+        window: AXUIElementCreateApplication(10), field: AXUIElementCreateApplication(11),
+        selection: NSRange(location: 0, length: 0))
+      paste.enabled = true
+      paste.frontmost = { app }
+      paste.secureInput = { false }
+      paste.trusted = { true }
+      paste.allowsTarget = { _ in true }
+      paste.inspect = { _ in field }
+      try await history.store.record(.text("MBH"))
+      for choice in Choice.allCases {
+        var inserted: [String] = []
+        let count = board.writes
+        let panel = HistoryWindow(
+          history: history, pins: PinBoard(clipboard: history.clipboard), preserveFocus: true)
+        defer { panel.close() }
+        panel.model.destination = await paste.prepare(for: app)
+        paste.insert = { [weak panel] _, value in
+          XCTAssertFalse(panel?.isVisible == true)
+          inserted.append(value)
+          return .success
+        }
+        panel.makeKeyAndOrderFront(nil)
+        try await waitUntil { panel.firstResponder is NSTextView && !panel.model.loading }
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.model.willPaste(panel.model.current))
+        XCTAssertTrue(inserted.isEmpty)
+        XCTAssertEqual(board.writes, count)
+        switch choice {
+        case .click, .optionClick:
+          try click(
+            panel, at: CGPoint(x: 125, y: panel.frame.height - 147),
+            flags: choice == .click ? [] : .option)
+        case .enter, .optionEnter:
+          try key(kVK_Return, "\r", in: panel, flags: choice == .enter ? [] : .option)
+        case .number:
+          let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+              with: .keyDown, location: .zero, modifierFlags: .command,
+              timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "1",
+              charactersIgnoringModifiers: "1",
+              isARepeat: false, keyCode: UInt16(kVK_ANSI_1)))
+          XCTAssertTrue(panel.performKeyEquivalent(with: event))
+        case .cancel:
+          try key(kVK_Escape, "\u{1b}", in: panel)
+        }
+        try await waitUntil { !panel.isVisible }
+        XCTAssertEqual(board.writes, count + (choice == .cancel ? 0 : 1), "\(choice)")
+        XCTAssertEqual(
+          inserted, [.click, .enter, .number].contains(choice) ? ["MBH"] : [], "\(choice)")
+      }
     }
   }
 }

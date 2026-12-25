@@ -61,6 +61,9 @@ verify_binary() {
     grep -Fx "Identifier=$identifier" <<<"$info"
     codesign -d --arch "$arch" --entitlements - --xml "$binary" > "$work/entitlements.plist"
     plutil -convert xml1 -o "$work/expected.plist" "$entitlements"
+    if [[ ! -s "$work/entitlements.plist" ]]; then
+      plutil -create xml1 "$work/entitlements.plist"
+    fi
     plutil -convert xml1 "$work/entitlements.plist"
     diff -u "$work/expected.plist" "$work/entitlements.plist"
   done

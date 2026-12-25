@@ -196,7 +196,7 @@ final class GlassRenderingTests: XCTestCase {
     settings.historyVisible = true
     prefs.appearance = NSAppearance(named: .darkAqua)
     try await attach(prefs, "Privacy-Dark")
-    XCTAssertEqual(prefs.contentView?.frame.height, 420)
+    XCTAssertEqual(prefs.contentView?.frame.height, 542)
     prefs.appearance = NSAppearance(named: .aqua)
     settings.history.policy.copies = true
     settings.history.policy.external = true
@@ -471,5 +471,54 @@ extension GlassRenderingTests {
     try checkColor(start, x: 300, expected: [255, 0, 0])
     try checkColor(end, x: 500, expected: [0, 255, 0])
     XCTAssertEqual(editor.canvas.editor.selection?.rect.height, 2400)
+  }
+}
+
+extension GlassRenderingTests {
+  func testSmartPasteDisclosureAndActionHints() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let prefs = Preferences(
+      defaults: defaults, clipboard: Clipboard(TestBoard()), store: HistoryStore(url: nil))
+    let history = prefs.history
+    let paste = history.smartPaste
+    paste.trusted = { false }
+    paste.enabled = true
+    prefs.historyVisible = true
+    let window = SettingsWindow(prefs)
+    try await history.store.record(.text("Project Atlas"))
+    let panel = HistoryWindow(
+      history: history, pins: PinBoard(clipboard: history.clipboard), preserveFocus: true)
+    defer {
+      panel.close()
+      window.close()
+      history.stop()
+      defaults.removePersistentDomain(forName: suite)
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    window.appearance = NSAppearance(named: .aqua)
+    try await attach(window, "SmartPaste-Permission")
+    LanguageSettings.shared.apply(.english)
+    window.appearance = NSAppearance(named: .darkAqua)
+    try await attach(window, "SmartPaste-PermissionEN")
+    window.orderOut(nil)
+    let app = SmartPaste.Application(pid: 70123, bundleID: "test.editor")
+    paste.frontmost = { app }
+    paste.trusted = { true }
+    paste.allowsTarget = { _ in true }
+    paste.secureInput = { false }
+    paste.inspect = { _ in
+      PasteTarget(
+        window: AXUIElementCreateApplication(10), field: AXUIElementCreateApplication(11),
+        selection: NSRange(location: 0, length: 0))
+    }
+    panel.model.destination = await paste.prepare(for: app)
+    await panel.model.load()
+    XCTAssertTrue(panel.model.willPaste(panel.model.current))
+    panel.appearance = NSAppearance(named: .darkAqua)
+    try await attach(panel, "SmartPaste-EN")
+    LanguageSettings.shared.apply(.chinese)
+    panel.appearance = NSAppearance(named: .aqua)
+    try await attach(panel, "SmartPaste-ZH")
   }
 }

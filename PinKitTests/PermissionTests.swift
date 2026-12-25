@@ -58,3 +58,16 @@ extension PermissionTests {
     XCTAssertThrowsError(try access.authorize(preflight: { false }, request: { false }))
   }
 }
+
+extension PermissionTests {
+  func testScreenAndAppControlHaveSeparateSettingsDestinations() {
+    XCTAssertEqual(PrivacyPane.screen.url.query, "Privacy_ScreenCapture")
+    XCTAssertEqual(PrivacyPane.appControl.url.query, "Privacy_Accessibility")
+    if #available(macOS 27.3, *) {
+      XCTAssertEqual(PrivacyPane.appControl.name, tr("系统与App保护覆盖"))
+      XCTAssertEqual(PrivacyPane.screen.name, tr("录屏与系统录音"))
+    } else {
+      XCTAssertEqual(PrivacyPane.appControl.name, tr("辅助功能"))
+    }
+  }
+}

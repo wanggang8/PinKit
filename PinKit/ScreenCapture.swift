@@ -35,6 +35,29 @@ enum CaptureError: LocalizedError {
   }
 }
 
+enum PrivacyPane: String {
+  case screen = "Privacy_ScreenCapture"
+  case appControl = "Privacy_Accessibility"
+
+  static var granular: Bool {
+    if #available(macOS 27.3, *) { return true }
+    return false
+  }
+
+  var name: String {
+    switch self {
+    case .screen: return Self.granular ? tr("录屏与系统录音") : tr("录屏权限")
+    case .appControl: return Self.granular ? tr("系统与App保护覆盖") : tr("辅助功能")
+    }
+  }
+
+  var url: URL {
+    URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue)!
+  }
+
+  @MainActor func open() -> Bool { NSWorkspace.shared.open(url) }
+}
+
 @MainActor
 final class ScreenCapture {
   private var requested = false

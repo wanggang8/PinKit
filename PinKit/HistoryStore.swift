@@ -166,7 +166,8 @@ actor HistoryStore {
     if let connection { return connection }
     if let url {
       try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
     }
     let db = try Database(url?.path ?? ":memory:")
     connection = db
