@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.3.13 · 未发布 / Unreleased
+## [0.3.13](https://github.com/wanggang8/PinKit/releases/tag/v0.3.13) · 预览版 / Preview
 
 - 主程序使用强化运行时，不启用 App Sandbox。识字进程独立沙盒。新建偏好与历史，不迁移旧版数据。修正文本编辑中可写文本域缺少 AXEnabled 时的误判。
 - Hardened Runtime stays enabled. The main app runs outside App Sandbox, and OCR uses a dedicated sandbox. Fresh preferences and history are kept separate. Writable text areas can omit AXEnabled.
