@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.4.0 · 未发布 / Unreleased
+## [0.4.0](https://github.com/wanggang8/PinKit/releases/tag/v0.4.0) · 预览版 / Preview
 
 - 大图贴出时按预览尺寸解码，放大后读取原图。Chrome 智能粘贴只写入已验证的空文本框。修复历史搜索框关闭时触发的自动文字检查。
 - 新增键盘选窗和工具栏焦点提示。外部复制记录支持可选高速检测。贴图和历史中的单帧 PNG 可直接交给识字进程。
