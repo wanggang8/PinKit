@@ -115,7 +115,7 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func show(autoScroll: AutoScroll = AutoScroll()) {
-    let width = min(520, screen.width)
+    let width = min(536, screen.width)
     let height: CGFloat = 62
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
     let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
