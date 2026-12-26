@@ -189,3 +189,22 @@ Build 21 added opt-in rapid clipboard monitoring. Five alternating groups of ten
 Five alternating pairs on the same Mac measured median combined peaks of 320.98 MB with full-size pins and 241.88 MB with initial previews. OCR still receives the original selection. Zooming in loads the original pixels. The figures apply only to this workload at the default display size.
 
 最后用构建 22 源码执行 Checks/run-workload.sh stress，采样 6218 次，55 次含识字进程。最高一次主进程 77.19 MB，识字进程 161.73 MB，按字节相加为 238.91 MB。结束 60 秒后主进程 47.60 MB，残留窗口为零。此轮为单独回验，不计入前述五对数据。日志保存在本机 build/closeout/final-stress.log。
+
+## 0.4.2 开发构建 · 历史与长图 · 2026-12-26
+
+对比本轮修改前后的 0.4.2 开发代码。设备为 Apple M4 Pro，macOS 27.3。两份优化构建交错运行各五次，每次使用新进程。数值为五轮中位数和范围，单位为毫秒。
+
+| 操作 / Workload | 修改前 / Before | 修改后 / After |
+| --- | ---: | ---: |
+| 搜索输入占用主线程 / Search input handler | 19.02（18.77–20.60） | 0.012（0.011–0.017） |
+| 搜索结果可用 / Model results ready | 19.02（18.77–20.60） | 18.88（18.76–19.82） |
+| 首次读取 4K 图片预览 / First preview | 17.92（17.35–18.24） | 18.00（17.75–18.95） |
+| 再次读取同组预览 / Revisited preview | 17.81（17.55–18.68） | 0.011（0.010–0.012） |
+| 100 次长图滚动 / 100 long-image scroll events | 153.75（142.75–168.11） | 107.26（97.38–112.51） |
+
+- 用 `Checks/run-workload.sh navigation` 复测历史。上表查询使用 100 条含 3900 字中文前缀和不同尾部编号的记录，每轮 24 个查询，逐个核对条目及命中摘录。采样定位到主线程的字符串匹配。后台匹配缩短了输入处理时间，结果可用时间没有明显变化。
+- 每轮交替预览三张 4K 合成图片共 24 次，前三次和后 21 次分开统计。核对宽度与颜色。重复访问命中面板内的缩略图缓存，避开 ImageIO 重复解码。初次读取耗时未明显变化。关闭历史面板清空缓存。
+- 长图编辑器试验使用 2250 × 13000 像素合成图。每次滚动要求更新 AppKit 画布并刷新 Core Animation。工具栏所在画布的布局次数从 100 次降至 0 次，绘制仍为 100 次。取色局部重绘试验未显示收益，未采用。以上均不包含显示器实际呈现延迟。
+- 单轮复核。隔离 Release 测试包开启两个默认快捷键，关闭历史和智能粘贴，预热 30 秒后每隔 20 秒取样，共 7 次，物理内存为 13.24 至 13.35 MB。运行 `Checks/run-workload.sh stress-clip`，主程序与识字进程合计采样峰值 245.38 MB，60 秒后主程序为 50.02 MB，无贴图或历史窗口残留。运行 `Checks/run-probe.sh`，30 次 4K PNG 往返逐像素通过，100 次长文本查询全部命中，模型结果 P95 为 27.68 ms。
+
+The comparison uses five alternating runs per optimized build. Each search run checked 24 distinct matches in 100 entries. Each preview run cycled through three 4K images 24 times. Background search freed the main thread earlier. Reusing thumbnails avoided decoding the same images again while the panel stayed open. The measurements show no clear improvement in total search time or first preview latency. Scroll timing covers AppKit updates and Core Animation submission, excluding display latency. Idle and OCR stress figures come from one run each.

@@ -758,3 +758,28 @@ extension DeliveryTests {
     XCTAssertEqual(f.board.writes, 0)
   }
 }
+
+extension DeliveryTests {
+  func testDisplayChangeDuringScrollStartupCancelsCaptureWithoutPublishing() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    let view = try f.select()
+    var started = false
+    f.session.scrollSource = { _, _ in
+      started = true
+      try await Task.sleep(for: .seconds(3))
+      throw CaptureError.render
+    }
+    view.onScroll()
+    for _ in 0..<40 where !started { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertTrue(started)
+    f.session.displaysChanged()
+    XCTAssertNil(f.session.scrolling)
+    XCTAssertFalse(f.pins.hidden)
+    XCTAssertFalse(f.pins.capturing)
+    XCTAssertEqual(f.alerts.count, 1)
+    XCTAssertEqual(f.alerts.last?.informativeText, CaptureError.displayChanged.localizedDescription)
+    XCTAssertEqual(f.board.text, "sentinel")
+    XCTAssertEqual(f.board.writes, 0)
+  }
+}

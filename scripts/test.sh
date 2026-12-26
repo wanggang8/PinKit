@@ -6,7 +6,10 @@ mode="${1:-all}"
 set --
 case "$mode" in
   core)
-    for suite in SmartPasteTests LoginItemTests StitchingTests PrivacyRegressionTests ToolTests/testRecognitionWithSyntheticText LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTests HistoryPersistenceTests \
+    for suite in SmartPasteTests LoginItemTests AutoScrollTests StitchingTests ScrollCompatibilityTests PrivacyRegressionTests ToolTests/testRecognitionWithSyntheticText LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTests HistoryPersistenceTests \
+      HistorySearchTests/testConfirmDuringFullTextSearchUsesTheRequestedResult \
+      HistorySearchTests/testDeferredHistoryKeysCannotCopyAfterChanges \
+      HistorySearchTests/testHistoryThumbnailSizesAndRemovalNeverReplaceTheOriginal \
       ToolTests/testColorSampling ToolTests/testFormattingPreservesTokensAndDrafts \
       ToolTests/testUnicodeEscapesAndFragmentsNeverChangeStrings; do
       set -- "$@" "-only-testing:PinKitTests/$suite"

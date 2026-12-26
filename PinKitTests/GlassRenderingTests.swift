@@ -9,8 +9,7 @@ import XCTest
 @MainActor
 extension XCTestCase {
   // Capture only the synthetic window created by this test. Never request display access.
-  @discardableResult func attach(_ window: NSWindow, _ name: String) async throws -> CGImage
-  {
+  @discardableResult func attach(_ window: NSWindow, _ name: String) async throws -> CGImage {
     guard #available(macOS 14.4, *) else {
       throw XCTSkip("Current-process window capture requires macOS 14.4.")
     }
@@ -511,6 +510,14 @@ extension GlassRenderingTests {
     let app = SmartPaste.Application(pid: 70123, bundleID: "test.editor")
     paste.frontmost = { app }
     paste.trusted = { true }
+    paste.webPaste = true
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    try await attach(window, "WebPaste-EN")
+    LanguageSettings.shared.apply(.chinese)
+    window.appearance = NSAppearance(named: .aqua)
+    try await attach(window, "WebPaste-ZH")
+    window.orderOut(nil)
+    LanguageSettings.shared.apply(.english)
     paste.allowsTarget = { _ in true }
     paste.secureInput = { false }
     paste.inspect = { _ in

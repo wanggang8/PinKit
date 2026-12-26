@@ -51,6 +51,10 @@ enum HistoryFilter: String, CaseIterable {
   private var revision = 0
   private var removal: Task<HistoryStore.Entry, Error>?
   private var pointer: CGPoint?
+  private static let synchronousSearchBytes = 32 * 1024
+  private var pendingStep = 0
+  private var pendingCopy: (index: Int?, copyOnly: Bool, change: Int)?
+  private let thumbnails = NSCache<NSString, CGImage>()
   private var languageChange: AnyCancellable?
 
   var rowFrames: [String: CGRect] = [:]
@@ -61,7 +65,13 @@ enum HistoryFilter: String, CaseIterable {
     selected = id
   }
 
-  private func refreshSearch(preferred: String? = nil, fallbackIndex: Int = 0) {
+  private func refreshSearch(
+    preferred: String? = nil, fallbackIndex: Int = 0, initialLoad: Bool = false
+  ) {
+    if !initialLoad {
+      pendingStep = 0
+      pendingCopy = nil
+    }
     revision &+= 1
     removal?.cancel()
     searchTask?.cancel()
@@ -70,10 +80,21 @@ enum HistoryFilter: String, CaseIterable {
     let candidates = rows.filter(filter.includes)
     func display(_ rows: [HistoryRow]) {
       results = rows
-      if let preferred, rows.contains(where: { $0.id == preferred }) {
+      if pendingStep != 0, !rows.isEmpty {
+        selected = rows[min(pendingStep, rows.count - 1)].id
+      } else if let preferred, rows.contains(where: { $0.id == preferred }) {
         selected = preferred
       } else {
         selected = rows.isEmpty ? nil : rows[min(fallbackIndex, rows.count - 1)].id
+      }
+      pendingStep = 0
+      if let request = pendingCopy {
+        pendingCopy = nil
+        guard history.clipboard.board.changeCount == request.change else {
+          failure = ClipboardError.changed
+          return
+        }
+        copyResult(at: request.index, copyOnly: request.copyOnly)
       }
     }
     matches = [:]
@@ -88,13 +109,15 @@ enum HistoryFilter: String, CaseIterable {
           candidates.filter { hits[$0.id]?.rank == rank }
         })
     }
-    if !candidates.contains(where: \.truncated) {
+    let bytes = candidates.reduce(0) { $0 + $1.preview.utf8.count }
+    if bytes <= Self.synchronousSearchBytes, !candidates.contains(where: \.truncated) {
       var hits: [String: HistoryMatch] = [:]
       for row in candidates { hits[row.id] = HistoryMatch.find(query, row: row) }
       show(hits)
       return
     }
-    display([])
+    results = []
+    selected = nil
     searchTask = Task { [query] in
       do {
         let hits = try await history.store.search(query, in: candidates)
@@ -118,6 +141,7 @@ enum HistoryFilter: String, CaseIterable {
   init(history: HistoryService, pins: PinBoard) {
     self.history = history
     self.pins = pins
+    thumbnails.totalCostLimit = 4 * 1024 * 1024
     languageChange = NotificationCenter.default.publisher(for: LanguageSettings.changed)
       .sink { [weak self] _ in
         guard let self, active, !query.isEmpty else { return }
@@ -134,7 +158,7 @@ enum HistoryFilter: String, CaseIterable {
       let values = try await history.store.list()
       guard active, loading else { return }
       rows = values
-      refreshSearch()
+      refreshSearch(initialLoad: true)
     } catch {
       guard active, loading else { return }
       self.failure = error
@@ -145,10 +169,47 @@ enum HistoryFilter: String, CaseIterable {
     active = false
     destination = nil
     undoItem = nil
+    thumbnails.removeAllObjects()
     rows = []
     if query.isEmpty { refreshSearch() } else { query = "" }
   }
+
+  func thumbnail(_ id: String, size: Int) async throws -> CGImage {
+    try Task.checkCancellation()
+    guard active else { throw CancellationError() }
+    let key = "\(id)-\(size)" as NSString
+    if let image = thumbnails.object(forKey: key) { return image }
+    let image = try await history.store.thumbnail(id, size: size)
+    try Task.checkCancellation()
+    guard active, rows.contains(where: { $0.id == id }) else { throw CancellationError() }
+    thumbnails.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+    return image
+  }
+
+  func confirm(index: Int? = nil, copyOnly: Bool = false) {
+    guard active else { return }
+    if loading || searchTask != nil {
+      pendingCopy = (index, copyOnly, history.clipboard.board.changeCount)
+    } else {
+      copyResult(at: index, copyOnly: copyOnly)
+    }
+  }
+
+  private func copyResult(at index: Int?, copyOnly: Bool) {
+    if let index {
+      guard results.indices.contains(index) else { return }
+      submit(.copy, on: results[index], copyOnly: copyOnly)
+    } else if let current {
+      submit(.copy, on: current, copyOnly: copyOnly)
+    }
+  }
+
   func step(_ delta: Int) {
+    if loading || searchTask != nil {
+      pendingCopy = nil
+      pendingStep = max(0, pendingStep + delta)
+      return
+    }
     pointer = NSEvent.mouseLocation
     let list = results
     guard !list.isEmpty else { return }
@@ -160,7 +221,7 @@ enum HistoryFilter: String, CaseIterable {
   @discardableResult func submit(_ action: Action, on row: HistoryRow?, copyOnly: Bool = false)
     -> Task<Void, Never>
   {
-    let count = action == .recognize ? history.clipboard.board.changeCount : nil
+    let count = action == .recognize || action == .copy ? history.clipboard.board.changeCount : nil
     return Task { [revision] in
       guard self.revision == revision else { return }
       await act(action, on: row, copyOnly: copyOnly, initialCount: count)
@@ -179,7 +240,7 @@ enum HistoryFilter: String, CaseIterable {
     defer { working = false }
     let row = visible[index]
     let started = revision
-    let change = action == .copy ? history.clipboard.board.changeCount : nil
+    let change = action == .copy ? initialCount ?? history.clipboard.board.changeCount : nil
     do {
       @MainActor func readClip() async throws -> Clip {
         let clip = try await history.store.clip(row.id)
@@ -217,7 +278,7 @@ enum HistoryFilter: String, CaseIterable {
         let outcome = await history.smartPaste.deliver(
           text, to: target, clipboard: history.clipboard, change: written)
         switch outcome {
-        case .inserted, .cancelled: break
+        case .inserted, .requested, .cancelled: break
         case .copied: notify(tr("已复制，未自动粘贴"))
         case .uncertain: notify(tr("已复制，请检查原输入框"))
         }
@@ -235,6 +296,7 @@ enum HistoryFilter: String, CaseIterable {
         guard active, let position = rows.firstIndex(where: { $0.id == row.id }) else { return }
         undoItem = (removed, rows[position], position)
         rows.remove(at: position)
+        thumbnails.removeAllObjects()
         refreshSearch(preferred: selected, fallbackIndex: revision == started ? index : 0)
       }
     } catch is CancellationError {
@@ -247,6 +309,7 @@ enum HistoryFilter: String, CaseIterable {
     guard active, let position = rows.firstIndex(where: { $0.id == id }) else { return }
     if let index = undoItem?.index, position < index { undoItem?.index = index - 1 }
     rows.remove(at: position)
+    thumbnails.removeAllObjects()
     matches[id] = nil
     results.removeAll { $0.id == id }
     if selected == id { selected = nil }
@@ -270,7 +333,7 @@ enum HistoryFilter: String, CaseIterable {
 
 private struct Thumbnail: View {
   let row: HistoryRow
-  let store: HistoryStore
+  let model: HistoryModel
   let size: Int
   @State private var image: CGImage?
   @State private var failed = false
@@ -286,9 +349,9 @@ private struct Thumbnail: View {
       image = nil
       failed = false
       do {
-        let value = try await store.thumbnail(row.id, size: size)
+        let value = try await model.thumbnail(row.id, size: size)
         if !Task.isCancelled { image = value }
-      } catch { failed = true }
+      } catch { if !Task.isCancelled { failed = true } }
     }
   }
 }
@@ -387,7 +450,9 @@ struct HistoryView: View {
               LazyVStack(spacing: 2) {
                 ForEach(results) { row in entry(row).id(row.id) }
               }
-            }.onChange(of: model.selected) { _, value in if let value { scroll.scrollTo(value) } }
+            }.onChange(of: model.selected, initial: true) { _, value in
+              if let value { scroll.scrollTo(value) }
+            }
           }.frame(width: 322)
             .onGeometryChange(for: CGRect.self) {
               $0.frame(in: .named("historyPanel"))
@@ -401,7 +466,7 @@ struct HistoryView: View {
               if row.kind == .text {
                 HistoryTextPreview(row: row, model: model).id(model.query)
               } else {
-                Thumbnail(row: row, store: history.store, size: 620)
+                Thumbnail(row: row, model: model, size: 620)
                   .aspectRatio(CGSize(width: row.width, height: row.height), contentMode: .fit)
                 Text(tr(row.kind == .capture ? "截图 · %@" : "图片 · %@", tr("%@ 像素", row.dimensions)))
                   .font(.caption).foregroundStyle(Color.supportingText).fixedSize(
@@ -468,7 +533,7 @@ struct HistoryView: View {
             Image(systemName: "text.alignleft").frame(width: 46).foregroundStyle(
               Color.supportingText)
           } else {
-            Thumbnail(row: row, store: history.store, size: 100).frame(width: 46, height: 34)
+            Thumbnail(row: row, model: model, size: 100).frame(width: 46, height: 34)
               .clipShape(RoundedRectangle(cornerRadius: 4))
           }
           VStack(alignment: .leading, spacing: 3) {
@@ -602,7 +667,7 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
       && (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter)
       && event.modifierFlags.intersection([.command, .control, .shift]).isEmpty
     {
-      activate(model.current, copyOnly: event.modifierFlags.contains(.option))
+      model.confirm(copyOnly: event.modifierFlags.contains(.option))
       return
     }
     if event.type == .keyDown,
@@ -624,15 +689,11 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     }
     super.sendEvent(event)
   }
-  private func activate(_ row: HistoryRow?, copyOnly: Bool = false) {
-    model.submit(.copy, on: row, copyOnly: copyOnly)
-  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
       let text = event.charactersIgnoringModifiers, let number = Int(text), (1...9).contains(number)
     {
-      let rows = model.results
-      if number <= rows.count && !event.isARepeat { activate(rows[number - 1]) }
+      if !event.isARepeat { model.confirm(index: number - 1) }
       return true
     }
     return handleEditingKey(event) || super.performKeyEquivalent(with: event)

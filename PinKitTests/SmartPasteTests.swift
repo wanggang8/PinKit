@@ -179,3 +179,118 @@ extension SmartPasteTests {
     }
   }
 }
+
+extension SmartPasteTests {
+  func testWebPasteRequiresExplicitOptInAndRechecksBeforePosting() async throws {
+    enum Mode: CaseIterable {
+      case allowed, permission, revoked, secure, caret, length, window, changedClipboard, disabled,
+        failed
+    }
+    for mode in Mode.allCases {
+      try await exercise { history, board, defaults in
+        let smart = history.smartPaste
+        var field = target()
+        field.write = .shortcut(characterCount: 7)
+        smart.inspect = { _ in field }
+        smart.enabled = true
+        smart.canPost = { true }
+        let initial = await smart.prepare(for: source)
+        XCTAssertNil(initial)
+        smart.webPaste = true
+        XCTAssertTrue(SmartPaste(defaults: defaults).webPaste)
+        var events: [pid_t] = []
+        smart.postPaste = { pid in
+          events.append(pid)
+          return mode != .failed
+        }
+        smart.canPost = { mode != .permission }
+        let prepared = await smart.prepare(for: source)
+        if mode == .permission {
+          XCTAssertNil(prepared)
+          return
+        }
+        let destination = try XCTUnwrap(prepared)
+        try history.clipboard.copy(.text("safe"))
+        let change = board.changeCount
+        switch mode {
+        case .revoked: smart.canPost = { false }
+        case .secure: smart.secureInput = { true }
+        case .caret:
+          var moved = target(cursor: 1)
+          moved.write = .shortcut(characterCount: 7)
+          smart.inspect = { _ in moved }
+        case .length:
+          var edited = field
+          edited.write = .shortcut(characterCount: 10)
+          smart.inspect = { _ in edited }
+        case .window: smart.inspect = { [self] _ in target(window: 14) }
+        case .changedClipboard: board.external("new")
+        case .disabled:
+          smart.webPaste = false
+          smart.webPaste = true
+        default: break
+        }
+        let outcome = await smart.deliver(
+          "safe", to: destination, clipboard: history.clipboard, change: change)
+        XCTAssertEqual(events, mode == .allowed || mode == .failed ? [source.pid] : [])
+        XCTAssertEqual(outcome == .requested, mode == .allowed)
+        XCTAssertEqual(board.reads, 0)
+      }
+    }
+  }
+
+  func testWebPasteNeverUsesTheSystemClipboardForLocalBoard() async throws {
+    try await exercise { history, _, _ in
+      let smart = history.smartPaste
+      smart.enabled = true
+      smart.webPaste = true
+      smart.canPost = { true }
+      smart.postPaste = { _ in
+        XCTFail("unexpected key")
+        return true
+      }
+      var field = target()
+      field.write = .shortcut(characterCount: 5)
+      smart.inspect = { _ in field }
+      let destination = await smart.prepare(for: source)
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      let clipboard = Clipboard(board)
+      try clipboard.copy(.text("test"))
+      let outcome = await smart.deliver(
+        "test", to: try XCTUnwrap(destination), clipboard: clipboard, change: board.changeCount)
+      XCTAssertEqual(outcome, .copied)
+    }
+  }
+}
+
+extension SmartPasteTests {
+  func testUpgradePreservesSmartPasteAndLeavesKeyboardCompatibilityOff() async throws {
+    try await exercise { _, board, defaults in
+      defaults.set(true, forKey: "smartPaste")
+      let restored = SmartPaste(defaults: defaults)
+      XCTAssertTrue(restored.enabled)
+      XCTAssertFalse(restored.webPaste)
+      restored.frontmost = { [source] in source }
+      restored.secureInput = { false }
+      restored.trusted = { true }
+      restored.allowsTarget = { _ in true }
+      var field = target()
+      field.write = .shortcut(characterCount: 8)
+      restored.inspect = { _ in field }
+      var reason: SmartPaste.CopyReason?
+      let initial = await restored.prepare(for: source) { reason = $0 }
+      XCTAssertNil(initial)
+      XCTAssertEqual(reason, .webDisabled)
+      restored.webPaste = true
+      restored.canPost = { false }
+      let denied = await restored.prepare(for: source) { reason = $0 }
+      XCTAssertNil(denied)
+      XCTAssertEqual(reason, .eventsDenied)
+      restored.canPost = { true }
+      let allowed = await restored.prepare(for: source)
+      XCTAssertNotNil(allowed)
+      XCTAssertEqual(board.writes, 0)
+    }
+  }
+}

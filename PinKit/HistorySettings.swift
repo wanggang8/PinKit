@@ -123,6 +123,17 @@ private struct PermissionSettings: View {
             if paste.enabled { link(.appControl, allowed: trusted) }
             settingSwitch(tr("智能粘贴历史文字"), $paste.enabled)
           }
+          if paste.enabled && trusted {
+            HStack {
+              Text(tr("网页兼容粘贴"))
+              Text(verbatim: "⌘V").font(.callout).foregroundStyle(Color.supportingText)
+              Spacer()
+              settingSwitch(tr("网页兼容粘贴"), $paste.webPaste)
+                .accessibilityHint(tr("核对输入框后，向原应用发送 ⌘V。"))
+            }
+            .padding(.leading, 32).padding(.bottom, 10)
+            .help(tr("核对输入框后，向原应用发送 ⌘V。"))
+          }
           if paste.enabled && !trusted {
             Text(PrivacyPane.granular ? tr("当前仅复制。请在系统设置中按应用授权。") : tr("需要辅助功能权限，当前仅复制。"))
               .font(.callout).foregroundStyle(Color.issueText).padding(.leading, 32).padding(

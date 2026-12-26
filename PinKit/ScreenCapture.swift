@@ -41,6 +41,16 @@ enum PrivacyPane: String {
   case screen = "Privacy_ScreenCapture"
   case appControl = "Privacy_Accessibility"
 
+  static func allowsControl(of id: String) -> Bool {
+    #if compiler(>=6.4)
+      if #available(macOS 27.3, *) {
+        return AXIsProcessTrustedWithOptions(
+          [kAXTrustedCheckOptionTargetBundleIdentifier: id] as CFDictionary)
+      }
+    #endif
+    return true
+  }
+
   static var granular: Bool {
     if #available(macOS 27.3, *) { return true }
     return false

@@ -79,6 +79,38 @@ private func pixels(_ image: CGImage) throws -> Data {
     }
   }
 
+  func testOverlappingRowsSurviveDitheringButRejectDifferentContent() async throws {
+    let size = CGRect(x: 0, y: 0, width: 160, height: 400)
+    func frame(from offset: Int, background: CGFloat) throws -> CGImage {
+      let canvas = try XCTUnwrap(Renderer.bitmap(width: 160, height: 400))
+      canvas.setFillColor(CGColor(gray: background, alpha: 1))
+      canvas.fill(size)
+      canvas.setFillColor(CGColor(gray: 0.1, alpha: 1))
+      for y in 0..<400 {
+        let row = y + offset
+        let x = 12 + row % 37
+        canvas.fill(CGRect(x: x, y: 399 - y, width: 18 + row % 47, height: 1))
+      }
+      return try XCTUnwrap(canvas.makeImage())
+    }
+    let first = try frame(from: 0, background: 0.9)
+    let next = try frame(from: 97, background: 0.9 + 2.0 / 255)
+    let stitcher = ScrollStitcher()
+    _ = try await stitcher.append(first)
+    let redraw = try frame(from: 0, background: 0.9 + 2.0 / 255)
+    let still = try await stitcher.append(redraw)
+    XCTAssertNil(still)
+    let changed = try await stitcher.append(frame(from: 97, background: 0.6))
+    XCTAssertEqual(changed?.status, .tooFast)
+    let progress = try await stitcher.append(next)
+    XCTAssertEqual(progress?.height, 497)
+    let output = try await stitcher.finish()
+    XCTAssertEqual(try pixels(crop(output, from: 0)), try pixels(first))
+    XCTAssertEqual(
+      try pixels(crop(output, from: 400, height: 97)),
+      try pixels(crop(next, from: 303, height: 97)))
+  }
+
   func testNoFalseJoinOnBlankOrRepetitiveContent() async throws {
     let c = try XCTUnwrap(Renderer.bitmap(width: 200, height: 400))
     let s = ScrollStitcher()
@@ -258,6 +290,31 @@ extension StitchingTests {
 }
 
 extension StitchingTests {
+  func testRedrawnFixedBarsStayInPlaceInBothDirections() async throws {
+    let image = try page()
+    for offsets in [[0, 145, 300, 500, 710, 800], [800, 710, 500, 300, 145, 0]] {
+      let stitcher = ScrollStitcher()
+      for (index, offset) in offsets.enumerated() {
+        let frame = try XCTUnwrap(Renderer.bitmap(width: 420, height: 400))
+        frame.draw(try crop(image, from: offset), in: CGRect(x: 0, y: 0, width: 420, height: 400))
+        frame.draw(
+          try crop(image, from: 0, height: 52), in: CGRect(x: 0, y: 348, width: 420, height: 52))
+        frame.draw(
+          try crop(image, from: 1152, height: 48), in: CGRect(x: 0, y: 0, width: 420, height: 48))
+        if index > 0 {
+          let bytes = try XCTUnwrap(frame.data).assumingMemoryBound(to: UInt8.self)
+          for y in 0..<400 where y < 52 || y >= 352 {
+            for x in 0..<420 { bytes[y * frame.bytesPerRow + x * 4 + 2] += UInt8(1 + index % 2) }
+          }
+        }
+        let result = try await stitcher.append(XCTUnwrap(frame.makeImage()))
+        XCTAssertEqual(result?.height, 400 + abs(offset - offsets[0]))
+      }
+      let export = try await stitcher.finish()
+      XCTAssertEqual(try pixels(export), try pixels(image))
+    }
+  }
+
   func testFixedHeaderAndFooterArePresentExactlyOnceInEitherDirection() async throws {
     let image = try page()
     let offsets = [0, 67, 210, 240, 360, 500, 600, 770, 800]
@@ -322,7 +379,7 @@ extension ScrollCaptureTests {
   func testUnknownOrOwnApplicationCannotStartDisplayCapture() async throws {
     let display = try XCTUnwrap(Display.connected.first)
     let rect = CGRect(x: 0, y: 0, width: 320, height: 240)
-    for target in [nil, ScrollTarget(id: 1, application: .current)] {
+    for target in [nil, ScrollTarget(id: 1, application: .current, frame: rect)] {
       let session = ScrollCapture(area: rect, screen: display.bounds, target: target)
       defer { session.close() }
       let end = expectation(description: "rejected without reading the display")
@@ -364,7 +421,7 @@ extension ScrollCaptureTests {
   func testTargetComesFromUnderLiveCapturePanelAndNeverFromClosingAnimation() async throws {
     let screen = try XCTUnwrap(NSScreen.main)
     let area = CGRect(
-      x: screen.visibleFrame.midX - 190, y: screen.visibleFrame.midY - 140, width: 380, height: 280)
+      x: screen.visibleFrame.minX + 64, y: screen.visibleFrame.midY - 140, width: 380, height: 280)
     let page = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
     let overlay = CapturePanel(frame: try testFrame())
     page.isReleasedWhenClosed = false
@@ -383,7 +440,9 @@ extension ScrollCaptureTests {
       if NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) == overlay.windowNumber,
         NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: overlay.windowNumber)
           == page.windowNumber
-      { break }
+      {
+        break
+      }
       try await Task.sleep(for: .milliseconds(25))
     }
     XCTAssertEqual(
@@ -399,5 +458,13 @@ extension ScrollCaptureTests {
     }
     overlay.close()
     XCTAssertEqual(target.id, page.windowNumber)
+    page.setFrameOrigin(CGPoint(x: area.minX + 20, y: area.minY))
+    for _ in 0..<40 {
+      if try ScrollTarget.resolve(id: page.windowNumber) != target { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertThrowsError(try target.validate(windowAtCenter: page.windowNumber)) {
+      XCTAssertEqual($0 as? ScrollTargetError, .changed)
+    }
   }
 }

@@ -226,3 +226,133 @@ extension HistorySearchTests {
     }
   }
 }
+
+extension HistorySearchTests {
+  private func press(
+    _ code: UInt16, _ text: String, in window: HistoryWindow,
+    flags: NSEvent.ModifierFlags = []
+  ) throws {
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    if flags.contains(.command) {
+      XCTAssertTrue(window.performKeyEquivalent(with: event))
+    } else {
+      window.sendEvent(event)
+    }
+  }
+
+  func testConfirmDuringFullTextSearchUsesTheRequestedResult() async throws {
+    try await withModel { model, board in
+      let older = String(repeating: "长段", count: 2400) + "needle"
+      try await model.history.store.record(.text(older))
+      try await model.history.store.record(.text("new needle"))
+      try await model.history.store.record(.text("unrelated"))
+      for useNumber in [false, true] {
+        let window = HistoryWindow(history: model.history, pins: model.pins)
+        defer { window.close() }
+        await window.model.load()
+        let done = expectation(description: "copy completed after the results arrived")
+        window.onClose = { done.fulfill() }
+        let writes = board.writes
+        window.model.query = "needle"
+        XCTAssertNotNil(window.model.searchTask)
+        if useNumber {
+          try self.press(19, "2", in: window, flags: .command)
+        } else {
+          try self.press(125, "\u{f701}", in: window)
+          try self.press(36, "\r", in: window)
+        }
+        await self.fulfillment(of: [done], timeout: 1)
+        XCTAssertEqual(board.writes, writes + 1)
+        XCTAssertTrue(board.text == older)
+      }
+    }
+  }
+
+  func testDeferredHistoryKeysCannotCopyAfterChanges() async throws {
+    try await withModel { model, board in
+      try await model.history.store.record(.text(String(repeating: "abc", count: 2000)))
+      for change in ["query", "filter", "closed", "clipboard", "missing"] {
+        let window = HistoryWindow(history: model.history, pins: model.pins)
+        defer { window.close() }
+        await window.model.load()
+        window.model.query = "abc"
+        let task = try XCTUnwrap(window.model.searchTask)
+        if change == "missing" {
+          try self.press(19, "2", in: window, flags: .command)
+        } else {
+          try self.press(36, "\r", in: window)
+        }
+        switch change {
+        case "query": window.model.query = "ab"
+        case "filter": window.model.filter = .text
+        case "closed": window.close()
+        case "clipboard": board.external("newer")
+        default: break
+        }
+        await task.value
+        await window.model.searchTask?.value
+        await Task.yield()
+        await model.history.flush()
+        XCTAssertEqual(board.writes, 0, change)
+      }
+    }
+  }
+}
+
+extension HistorySearchTests {
+  func testKeyboardSelectionWhileOpeningAndCopyDoNotRaceTheClipboard() async throws {
+    try await withModel { model, board in
+      try await model.history.store.record(.text("first"))
+      try await model.history.store.record(.text("second"))
+      let panel = HistoryWindow(history: model.history, pins: model.pins)
+      defer { panel.close() }
+      let copied = expectation(description: "confirm after load")
+      panel.onClose = { copied.fulfill() }
+      try self.press(125, "\u{f701}", in: panel)
+      try self.press(36, "\r", in: panel)
+      await panel.model.load()
+      await self.fulfillment(of: [copied], timeout: 2)
+      XCTAssertEqual(board.text, "first")
+      XCTAssertEqual(board.writes, 1)
+      await model.load()
+      let pending = model.submit(.copy, on: model.current)
+      board.external("another app")
+      await pending.value
+      XCTAssertEqual(board.text, "another app")
+      XCTAssertEqual(board.writes, 1)
+      XCTAssertEqual(model.error, ClipboardError.changed.localizedDescription)
+    }
+  }
+
+  func testHistoryThumbnailSizesAndRemovalNeverReplaceTheOriginal() async throws {
+    try await withModel { model, board in
+      let clip = try sampleClip(width: 1240)
+      try await model.history.store.record(clip)
+      await model.load()
+      let row = try XCTUnwrap(model.current)
+      for size in [620, 100, 620] {
+        let image = try await model.thumbnail(row.id, size: size)
+        XCTAssertEqual(image.width, size)
+      }
+      await model.act(.remove, on: row)
+      do {
+        _ = try await model.thumbnail(row.id, size: 620)
+        XCTFail("A deleted item still has a preview")
+      } catch HistoryError.missing {}
+      await model.undo()
+      let image = try await model.thumbnail(row.id, size: 100)
+      XCTAssertEqual(image.width, 100)
+      await model.act(.copy, on: model.current)
+      XCTAssertEqual(board.items.first?.data(forType: .png), clip.data)
+      model.close()
+      do {
+        _ = try await model.thumbnail(row.id, size: 100)
+        XCTFail("A closed panel still returns a preview")
+      } catch is CancellationError {}
+    }
+  }
+}

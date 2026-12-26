@@ -45,10 +45,19 @@ struct HistoryPolicy: Codable, Equatable {
   @Published var policy: HistoryPolicy {
     didSet {
       guard policy != oldValue else { return }
-      cancelWrites()
       do { defaults.set(try JSONEncoder().encode(policy), forKey: "historyPolicy") } catch {
         problem = { error.localizedDescription }
       }
+      var previous = oldValue
+      previous.rapid = policy.rapid
+      if previous == policy, timer == nil || canObserve {
+        if let timer {
+          burstUntil = nil
+          scheduleCheck(timer)
+        }
+        return
+      }
+      cancelWrites()
       configureObservation()
     }
   }
@@ -113,26 +122,27 @@ struct HistoryPolicy: Codable, Equatable {
     }
     count = clipboard.board.changeCount
     burstUntil = nil
-    let rapid = policy.rapid == true
-    let timer = Timer(timeInterval: rapid ? Self.rapidInterval : 0.5, repeats: true) {
-      [weak self] _ in
+    let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.checkForChange()
-        if let deadline = self.burstUntil {
-          if ContinuousClock.now < deadline {
-            self.timer?.fireDate = Date(timeIntervalSinceNow: Self.rapidInterval)
-          } else {
-            self.timer?.tolerance = 0.05
-            self.burstUntil = nil
-          }
+        if let timer = self.timer, self.policy.rapid == true || self.burstUntil != nil {
+          self.scheduleCheck(timer)
         }
       }
     }
-    timer.tolerance = rapid ? 0.005 : 0.05
     self.timer = timer
+    scheduleCheck(timer)
     RunLoop.main.add(timer, forMode: .common)
   }
+
+  private func scheduleCheck(_ timer: Timer) {
+    if let deadline = burstUntil, deadline <= .now { burstUntil = nil }
+    let rapid = policy.rapid == true || burstUntil != nil
+    timer.tolerance = rapid ? 0.005 : 0.05
+    timer.fireDate = Date(timeIntervalSinceNow: rapid ? Self.rapidInterval : timer.timeInterval)
+  }
+
   func checkForChange() {
     guard let observation = timer else { return }
     let startedAt = revision
@@ -157,7 +167,6 @@ struct HistoryPolicy: Codable, Equatable {
       }
       if policy.rapid != true {
         burstUntil = .now + .milliseconds(800)
-        observation.tolerance = 0.005
       }
       switch item {
       case .ready(let clip): record(clip)

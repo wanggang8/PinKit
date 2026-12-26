@@ -99,6 +99,24 @@ import XCTest
     }
   }
 
+  func testChangingDetectionSpeedPreservesQueuedAndUnreadCopies() async throws {
+    try await withService { service, board, _ in
+      service.policy = HistoryPolicy(copies: true, external: true)
+      try service.clipboard.copy(.text("queued"))
+      board.external("before speed change")
+      service.policy.rapid = true
+      service.checkForChange()
+      board.external("during speed change")
+      board.beforeRead = { [weak service] in service?.policy.rapid = false }
+      service.checkForChange()
+      board.beforeRead = nil
+      await service.flush()
+      let rows = try await service.store.list()
+      XCTAssertEqual(rows.map(\.title), ["during speed change", "before speed change", "queued"])
+      XCTAssertEqual(board.reads, 2)
+    }
+  }
+
   func testPauseReopenAndChangeDuringRead() async throws {
     try await withService { service, board, defaults in
       service.policy = HistoryPolicy(copies: true, external: true)

@@ -99,14 +99,20 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   }
 
   override func scrollWheel(with event: NSEvent) {
-    guard longImage, gesture == nil, typing == nil, !busy else { return }
-    let maximum = max(0, space.viewport.height - pageBounds.height)
     let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 28)
-    let offset = min(maximum, max(0, scrollOffset - delta))
+    scrollPage(to: scrollOffset - delta)
+  }
+
+  private func scrollPage(to position: CGFloat) {
+    guard longImage, canEdit else { return }
+    let maximum = max(0, space.viewport.height - pageBounds.height)
+    let offset = min(maximum, max(0, position))
     guard scrollOffset != offset else { return }
     scrollOffset = offset
-    invalidate()
+    needsDisplay = true
+    window?.invalidateCursorRects(for: self)
   }
+
   private var safeArea: CGRect {
     var area = bounds.insetBy(dx: 8, dy: 8)
     if let window, let screen = window.screen {
@@ -222,6 +228,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
 
   override func draw(_ dirtyRect: NSRect) {
     guard let c = NSGraphicsContext.current?.cgContext else { return }
+    let space = self.space
     NSColor.black.setFill()
     bounds.fill()
     c.saveGState()
@@ -772,6 +779,23 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       var current = editor.selection
     else { return }
+    if longImage, !event.modifierFlags.contains(.shift) {
+      switch Int(event.keyCode) {
+      case kVK_Home:
+        scrollPage(to: 0)
+        return
+      case kVK_End:
+        scrollPage(to: space.viewport.height)
+        return
+      case kVK_PageUp:
+        scrollPage(to: scrollOffset - pageBounds.height)
+        return
+      case kVK_PageDown:
+        scrollPage(to: scrollOffset + pageBounds.height)
+        return
+      default: break
+      }
+    }
     var d = CGPoint.zero
     switch Int(event.keyCode) {
     case kVK_Return, kVK_ANSI_KeypadEnter:

@@ -399,9 +399,13 @@ extension PinTests {
     defer { window.close() }
     let picture = try XCTUnwrap(
       window.contentView?.subviews.compactMap { $0 as? NSImageView }.first)
-    let preview = try XCTUnwrap(picture.image?.representations.first)
-    XCTAssertLessThanOrEqual(preview.pixelsWide, 1280)
-    XCTAssertLessThanOrEqual(preview.pixelsHigh, 720)
+    let displayed = try XCTUnwrap(picture.image?.representations.first)
+    XCTAssertLessThanOrEqual(displayed.pixelsWide, 1280)
+    XCTAssertLessThanOrEqual(displayed.pixelsHigh, 720)
+    let preview = try XCTUnwrap(
+      picture.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    XCTAssertLessThanOrEqual(preview.width, 1280)
+    XCTAssertLessThanOrEqual(preview.height, 720)
     XCTAssertEqual(window.frame.width / window.frame.height, 16.0 / 9, accuracy: 0.02)
     XCTAssertTrue(window.title.contains("3840"))
     XCTAssertEqual(try window.dragPayload().data(forType: .png), clip.data)
@@ -412,10 +416,16 @@ extension PinTests {
     XCTAssertLessThan(window.zoom, initial)
     window.restore()
     XCTAssertEqual(window.zoom, 1, accuracy: 0.001)
-    let full = try XCTUnwrap(picture.image?.representations.first)
-    XCTAssertEqual(full.pixelsWide, 3840)
-    XCTAssertEqual(full.pixelsHigh, 2160)
     let cg = try XCTUnwrap(picture.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    let restored = try XCTUnwrap(picture.image)
+    let rep = try XCTUnwrap(restored.representations.first)
+    let backing = picture.convertToBacking(restored.size)
+    XCTAssertEqual(restored.size.width, picture.bounds.width, accuracy: 1)
+    XCTAssertEqual(restored.size.height, picture.bounds.height, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(rep.pixelsWide, min(original.width, Int(backing.width)))
+    XCTAssertGreaterThanOrEqual(rep.pixelsHigh, min(original.height, Int(backing.height)))
+    XCTAssertEqual(cg.width, original.width)
+    XCTAssertEqual(cg.height, original.height)
     for point in [CGPoint(x: 1919, y: 1079), CGPoint(x: 1920, y: 1080), CGPoint(x: 0, y: 2159)] {
       XCTAssertEqual(try ColorSampler.hex(cg, at: point), try ColorSampler.hex(original, at: point))
     }

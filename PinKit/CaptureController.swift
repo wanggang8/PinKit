@@ -118,6 +118,7 @@ final class CaptureController {
       notice.show(error.localizedDescription, near: view)
       return
     }
+    let selectionWindow = panel.windowNumber
     let session = ScrollCapture(area: area, screen: screen.visibleFrame, target: target)
     scrolling = session
     for panel in panels {
@@ -145,7 +146,7 @@ final class CaptureController {
         self.finish()
       }
     }
-    session.start(display: display, rect: rect, source: scrollSource)
+    session.start(display: display, rect: rect, dismissing: selectionWindow, source: scrollSource)
   }
 
   func cancelRecognition() {

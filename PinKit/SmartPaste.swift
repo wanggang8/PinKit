@@ -7,7 +7,10 @@ struct PasteTarget: Equatable, @unchecked Sendable {
   let window: AXUIElement
   let field: AXUIElement
   let selection: NSRange
-  enum Write { case selection, emptyChromeField }
+  enum Write: Equatable {
+    case selection, emptyChromeField
+    case shortcut(characterCount: Int)
+  }
   var write: Write = .selection
 
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -45,18 +48,41 @@ struct PasteTarget: Equatable, @unchecked Sendable {
     return check(value)
   }
 
+  private static func inWebContent(_ field: AXUIElement) -> Bool {
+    var current = field
+    let deadline = ContinuousClock.now + .milliseconds(80)
+    while ContinuousClock.now < deadline, !Task.isCancelled,
+      let parent = element(current, kAXParentAttribute), !CFEqual(parent, current)
+    {
+      AXUIElementSetMessagingTimeout(parent, 0.08)
+      switch attribute(parent, kAXRoleAttribute) as? String {
+      case "AXWebArea": return true
+      case kAXWindowRole, kAXApplicationRole, kAXToolbarRole, nil: return false
+      default: current = parent
+      }
+    }
+    return false
+  }
+
   static func read(pid: pid_t) async -> PasteTarget? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.08)
-    let chrome =
-      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.google.Chrome"
-    // Reading Chrome's application role starts its accessibility tree on demand.
-    if chrome { _ = attribute(app, kAXRoleAttribute) }
+    guard let source = NSRunningApplication(processIdentifier: pid) else { return nil }
+    let chrome = source.bundleIdentifier == "com.google.Chrome"
+    let web =
+      chrome || source.bundleIdentifier == "com.apple.Safari"
+      || source.bundleURL.map {
+        FileManager.default.fileExists(
+          atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path
+        )
+      } == true
+    // Chromium exposes its accessibility tree on demand.
+    if web { _ = attribute(app, kAXRoleAttribute) }
     guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
     let deadline = ContinuousClock.now + .milliseconds(80)
     var raw: CFTypeRef?
     var result = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
-    while chrome, result == .noValue, ContinuousClock.now < deadline {
+    while web, result == .noValue, ContinuousClock.now < deadline {
       do { try await Task.sleep(for: .milliseconds(10)) } catch { return nil }
       result = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
     }
@@ -84,14 +110,14 @@ struct PasteTarget: Equatable, @unchecked Sendable {
         check: { $0 as? Bool == true }),
       attribute(field, kAXFocusedAttribute) as? Bool == true,
       optionalAttribute(
-        field, kAXSubroleAttribute, allowNoValue: chrome,
+        field, kAXSubroleAttribute, allowNoValue: web,
         check: { value in
           guard let subrole = value as? String else { return false }
           return subrole != kAXSecureTextFieldSubrole
         }),
       optionalAttribute(
-        field, "AXProtectedContent", allowNoValue: chrome, check: { $0 as? Bool == false }),
-      optionalAttribute(field, "AXEditable", allowNoValue: chrome, check: { $0 as? Bool == true }),
+        field, "AXProtectedContent", allowNoValue: web, check: { $0 as? Bool == false }),
+      optionalAttribute(field, "AXEditable", allowNoValue: web, check: { $0 as? Bool == true }),
       AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable)
         == .success,
       writable.boolValue,
@@ -99,22 +125,26 @@ struct PasteTarget: Equatable, @unchecked Sendable {
       CFGetTypeID(value) == AXValueGetTypeID(),
       AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0
     else { return nil }
-    if chrome {
-      guard role == kAXTextFieldRole || role == kAXTextAreaRole,
-        range.location == 0, range.length == 0,
-        attribute(field, kAXNumberOfCharactersAttribute) as? Int == 0,
+    let write: Write
+    if web {
+      guard role == kAXTextFieldRole || role == kAXTextAreaRole, inWebContent(field),
+        let length = attribute(field, kAXNumberOfCharactersAttribute) as? Int,
+        range.location <= length, range.length <= length - range.location,
         AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &writable) == .success,
         writable.boolValue
       else { return nil }
+      write = chrome && length == 0 ? .emptyChromeField : .shortcut(characterCount: length)
+    } else {
+      write = .selection
     }
     return PasteTarget(
       window: window, field: field,
-      selection: NSRange(location: range.location, length: range.length),
-      write: chrome ? .emptyChromeField : .selection)
+      selection: NSRange(location: range.location, length: range.length), write: write)
   }
 
   @MainActor func insert(_ text: String) -> AXError {
     switch write {
+    case .shortcut: return .illegalArgument
     case .selection:
       return AXUIElementSetAttributeValue(
         field, kAXSelectedTextAttribute as CFString, text as CFString)
@@ -158,22 +188,25 @@ final class SmartPaste: ObservableObject {
     }
   }
 
+  @Published var webPaste: Bool {
+    didSet {
+      guard oldValue != webPaste else { return }
+      invalidate()
+      defaults.set(webPaste, forKey: "webPaste")
+    }
+  }
+
   init(defaults: UserDefaults) {
     self.defaults = defaults
     enabled = defaults.bool(forKey: "smartPaste")
+    webPaste = defaults.bool(forKey: "webPaste")
   }
 
   var frontmost = Application.active
   var trusted = { AXIsProcessTrusted() }
-  var allowsTarget: (String) -> Bool = { id in
-    #if compiler(>=6.4)
-      if #available(macOS 27.3, *) {
-        return AXIsProcessTrustedWithOptions(
-          [kAXTrustedCheckOptionTargetBundleIdentifier: id] as CFDictionary)
-      }
-    #endif
-    return true
-  }
+  var allowsTarget: (String) -> Bool = PrivacyPane.allowsControl
+  var canPost = { CGPreflightPostEventAccess() }
+  var postPaste: @MainActor (pid_t) -> Bool = PasteShortcut.post
   var secureInput = { IsSecureEventInputEnabled() }
   var inspect: (pid_t) async -> PasteTarget? = { pid in
     await Task.detached(priority: .userInitiated) { await PasteTarget.read(pid: pid) }.value
@@ -192,12 +225,14 @@ final class SmartPaste: ObservableObject {
   }
 
   enum CopyReason {
-    case unavailable, permission, target
+    case unavailable, permission, target, webDisabled, eventsDenied
     var hint: String {
       switch self {
       case .unavailable: tr("仅复制 · 未确认可写的输入框")
       case .permission: tr("仅复制 · 请在设置中授权智能粘贴")
       case .target: tr("仅复制 · 尚未授权控制原应用")
+      case .webDisabled: tr("仅复制 · 可在设置中开启网页兼容粘贴")
+      case .eventsDenied: tr("仅复制 · 系统未允许发送粘贴快捷键")
       }
     }
   }
@@ -210,16 +245,28 @@ final class SmartPaste: ObservableObject {
     return allowsTarget(app.bundleID) ? nil : .target
   }
 
-  func prepare(for app: Application) async -> Destination? {
+  func prepare(for app: Application, onCopyOnly: (CopyReason) -> Void = { _ in }) async
+    -> Destination?
+  {
     let revision = generation
     guard copyReason(for: app) == nil,
       let field = await inspect(app.pid), !Task.isCancelled,
       revision == generation, copyReason(for: app) == nil
     else { return nil }
+    if case .shortcut = field.write {
+      guard webPaste else {
+        onCopyOnly(.webDisabled)
+        return nil
+      }
+      guard canPost() else {
+        onCopyOnly(.eventsDenied)
+        return nil
+      }
+    }
     return Destination(app: app, field: field, generation: revision)
   }
 
-  enum Outcome { case inserted, copied, cancelled, uncertain }
+  enum Outcome { case inserted, requested, copied, cancelled, uncertain }
 
   func deliver(_ text: String, to target: Destination, clipboard: Clipboard, change: Int) async
     -> Outcome
@@ -233,7 +280,10 @@ final class SmartPaste: ObservableObject {
     let current = await inspect(target.app.pid)
     guard valid() else { return .cancelled }
     guard copyReason(for: target.app) == nil, current == target.field else { return .copied }
-    // Bind the only write to the original control, never to the session-wide keyboard.
+    if case .shortcut = target.field.write {
+      guard webPaste, clipboard.board.name == .general, canPost(), valid() else { return .copied }
+      return postPaste(target.app.pid) ? .requested : .copied
+    }
     switch insert(target.field, text) {
     case .success: return .inserted
     case .cannotComplete: return .uncertain

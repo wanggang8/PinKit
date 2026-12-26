@@ -288,12 +288,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     openingHistory = Task { [weak self] in
-      let destination = await paste.prepare(for: app)
+      var fallback: SmartPaste.CopyReason?
+      let destination = await paste.prepare(for: app) { fallback = $0 }
       guard let self, !Task.isCancelled else { return }
       openingHistory = nil
       guard paste.frontmost() == app else { return }
       let reason: SmartPaste.CopyReason? =
-        destination == nil ? paste.copyReason(for: app) ?? .unavailable : nil
+        destination == nil ? paste.copyReason(for: app) ?? fallback ?? .unavailable : nil
       presentHistory(preserveFocus: true, destination: destination, reason: reason)
     }
   }

@@ -38,7 +38,7 @@
 
 Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
 
-## Using PinKit 0.4.1
+## Using PinKit 0.4.3
 
 [What changed](CHANGELOG.md) · [0.4.0 features and limitations](docs/0.4.0.md#english)
 
@@ -51,13 +51,17 @@ Open History, Pick Color, Format JSON or Settings from More Actions in the captu
 
 ## Capture a scrolling page
 
-Choose **Scrolling Capture** from the menu bar and select the content of a page or conversation, avoiding fixed headers. You can also press ⇧⌘2 and click the up/down arrow in the toolbar before annotating. Start with the window you want to scroll in front. Keep the selection inside that window.
+1. Bring the window to the front. Press **⇧⌘2**, select content inside that window, and click **Scrolling Capture** in the toolbar. You can also choose **Scrolling Capture** from the menu bar before selecting the area.
+2. For automatic capture, click **Auto Scroll**. PinKit scrolls down at the center of the selection. Click **Pause** to take over manually. When the page stops growing, PinKit stops scrolling and keeps the preview. Click **Resume** after more content loads.
+3. For manual capture, scroll up or down inside the selection. The first movement sets the direction. If the preview stops growing, scroll back a little to restore the overlap.
+4. If the preview stops growing, scroll back until the two frames overlap. If they still do not match, click **Align**. Move the slider until the edges match across the dashed line. Use the stepper to adjust one pixel at a time. You can switch direction before the first join. Choose **Join** to add the frame or **Back** to discard the adjustment. Missing content cannot be reconstructed.
+5. Click **Done** to review and annotate the image. Scroll or use Page Up and Page Down. Home and End jump to the top and bottom.
 
-1. Wait for the scroll prompt. Scroll up or down inside the selection with a mouse or trackpad. The first movement sets the direction. Pause as needed while content loads.
-2. Check the thumbnail and dimensions. If stitching stalls, scroll back to the last overlap and continue more slowly. Animations, floating bars and repeated content can interfere.
-3. Click **Done** to review and edit the image or **Cancel** to discard it. Your page keeps keyboard focus. Return and Esc can act on the page.
+Click **Cancel** to discard the capture. During capture, Return and Esc may act on the original window while it has focus.
 
-Manual vertical scrolling works on one display. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 pixels in total, capture stops extending the image. You can keep the portion already stitched.
+Auto Scroll needs permission to send scroll events. If you see **Settings…**, you can keep scrolling manually with only Screen Recording access. Opening Settings interrupts capture. Save any content you want to keep first.
+
+Select vertical content on one display. Avoid fixed headers, animations, and repeating patterns. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 total pixels, PinKit stops adding content and keeps the current image.
 
 ## Find the thing you just copied
 
@@ -67,7 +71,9 @@ History searches the whole text and highlights matches. Literal matches come fir
 
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
-**Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only. Chrome only receives automatic insertion in verified empty text fields. Press ⌘V to paste into an existing draft.
+**Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only. By default, PinKit fills only verified empty web fields in Chrome.
+
+**Web paste compatibility** is off by default. Enable it in the same settings pane after granting access for Smart Paste. When you confirm a history item, PinKit checks the original window, field, and selection again. It sends ⌘V once to the target app. If access is missing or the field cannot be verified, PinKit only copies the text. Password and read-only fields are excluded. Apps can intercept paste shortcuts. PinKit never repeats them. [See tested configurations](docs/compatibility.md#english).
 
 On macOS 27.3 or later, go to System Settings → Privacy & Security → System & App Protection Override. Click +, select PinKit from Applications and choose only the apps you need. On earlier releases, use Accessibility. [Apple’s permission guide](https://support.apple.com/en-us/149699).
 

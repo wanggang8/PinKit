@@ -128,6 +128,49 @@ import XCTest
     }
   }
 
+  func testScrollBarStartsPausesAndPreservesManualModeWithoutPermission() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+    let model = ScrollOverlay(area: screen.insetBy(dx: 240, dy: 160), screen: screen)
+    let auto = AutoScroll(timeout: .seconds(5))
+    var events = 0
+    auto.post = { events += 1 }
+    model.show(autoScroll: auto)
+    defer {
+      auto.end()
+      model.close()
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    let controls = try XCTUnwrap(
+      NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
+    let frame = try testFrame(width: 400, height: 640)
+    let point = CGPoint(x: controls.frame.width - 182, y: controls.frame.height / 2)
+    let progress = ScrollStitcher.Progress(
+      width: 400, height: 640, preview: frame.image, status: .ready)
+    model.update(progress)
+    auto.update(.ready, height: progress.height, receivedAt: .now)
+    controls.appearance = NSAppearance(named: .aqua)
+    try await attach(controls, "Scroll-Ready")
+    XCTAssertEqual(events, 0)
+    try click(controls, at: point)
+    try await waitUntil { events == 1 }
+    try await attach(controls, "Scroll-Running")
+    try click(controls, at: point)
+    try await waitUntil { auto.state == .paused }
+    try await attach(controls, "Scroll-Paused")
+    auto.post = { throw ScrollWheelError.permission }
+    try click(controls, at: point)
+    try await waitUntil { auto.state == .permission }
+    try await attach(controls, "Scroll-Permission")
+    controls.appearance = NSAppearance(named: .darkAqua)
+    LanguageSettings.shared.apply(.english)
+    try await attach(controls, "Scroll-PermissionEN")
+    auto.update(.down, height: 730, receivedAt: .now)
+    XCTAssertEqual(auto.state, .manual)
+    XCTAssertEqual(events, 1)
+    XCTAssertNil(model.interruption)
+    XCTAssertTrue(model.hasFrame)
+  }
+
   func testRecordingTabMovesFocus() async throws {
     try await withPreferences { prefs, _ in
       let window = SettingsWindow(prefs)
@@ -519,5 +562,44 @@ extension PanelInteractionTests {
           inserted, [.click, .enter, .number].contains(choice) ? ["MBH"] : [], "\(choice)")
       }
     }
+  }
+}
+
+extension PanelInteractionTests {
+  func testManualAlignmentControlsAndKeyboard() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+    let area = screen.insetBy(dx: 240, dy: 160)
+    let overlay = ScrollOverlay(area: area, screen: screen)
+    let image = try testFrame(width: 620, height: 480).image
+    var candidate = ScrollJoin(frame: image, seam: image, fixed: 0, direction: 0)
+    candidate.overlap = 180
+    var confirmed = [Int]()
+    overlay.onAdjust = { [weak overlay] in overlay?.join = candidate }
+    overlay.onApply = { [weak overlay] value in
+      confirmed.append(value.delta)
+      overlay?.join = nil
+    }
+    overlay.show()
+    defer {
+      overlay.close()
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    overlay.update(.init(width: 620, height: 480, preview: image, status: .tooFast))
+    let controls = try XCTUnwrap(
+      NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
+    controls.appearance = NSAppearance(named: .aqua)
+    try await attach(controls, "Scroll-JoinOffer")
+    try click(controls, at: CGPoint(x: controls.frame.width - 182, y: 33))
+    try await waitUntil { overlay.join != nil }
+    try await attach(controls, "Scroll-Join-ZH")
+    try key(kVK_Escape, "\u{1B}", in: controls)
+    XCTAssertNil(overlay.join)
+    XCTAssertTrue(confirmed.isEmpty)
+    overlay.onAdjust()
+    controls.appearance = NSAppearance(named: .darkAqua)
+    LanguageSettings.shared.apply(.english)
+    try await attach(controls, "Scroll-Join-EN")
+    try key(kVK_Return, "\r", in: controls)
+    XCTAssertEqual(confirmed, [300])
   }
 }

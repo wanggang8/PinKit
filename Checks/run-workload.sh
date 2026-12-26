@@ -10,12 +10,14 @@ done
 case "${1:-interactive}" in
   interactive) probe=Checks/WorkloadProbe.swift ;;
   history) probe=Checks/HistoryProbe.swift ;;
+  navigation) probe=Checks/HistoryNavigationProbe.swift ;;
+  scroll) probe=Checks/LongImageProbe.swift ;;
   stress|stress-clip)
     probe=Checks/StressProbe.swift
     xcrun clang -O2 -Wall -Wextra Checks/Footprint.c -o "$work/footprint"
     xcrun swiftc -O -swift-version 6 OCR/main.swift -o "$work/PinKitOCR"
     ;;
-  *) echo "Usage: Checks/run-workload.sh [interactive|history|stress|stress-clip]" >&2; exit 2 ;;
+  *) echo "Usage: Checks/run-workload.sh [interactive|history|navigation|scroll|stress|stress-clip]" >&2; exit 2 ;;
 esac
 xcrun swiftc -O -whole-module-optimization -swift-version 6 -parse-as-library \
   "${sources[@]}" "$probe" -o "$work/probe"

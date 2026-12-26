@@ -10,10 +10,12 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 
 | Command | Scope |
 | --- | --- |
-| `scripts/test.sh core` | Continuous integration tests for selection, rendering, clipboard policy, history, permission logic, colors and JSON |
+| `scripts/test.sh core` | Continuous integration tests for selection, rendering, automatic scrolling, stitching, clipboard policy, history, permission logic, colors and JSON |
 | `scripts/test.sh` | Full suite including global shortcuts, real windows, synthetic screenshots and Vision |
 | `Checks/run-workload.sh` | Optimized 4K TIFF and JSON runs. Compare main-actor time until the next turn and end-to-end elapsed time separately |
 | `Checks/run-workload.sh history` | Verify eight new 4K images and 24 recopy operations, including persisted bytes, order and favorites |
+| `Checks/run-workload.sh navigation` | Verify search results and 4K previews. Report input handling and result latency separately, with first and repeat preview reads in milliseconds |
+| `Checks/run-workload.sh scroll` | Stitch 48 frames with a changing sidebar and compare all 1440 × 19488 output pixels against the source strips |
 | `Checks/run-workload.sh stress` | 100 synthetic 4K entries, three pins and six OCR requests. Measure host footprint after 60 seconds and check for retained windows. Sample child processes separately for combined peaks |
 | `Checks/run-probe.sh` | 4K PNG round trips and a second process writing to a dedicated test pasteboard |
 | `xcrun swift-format lint --strict --recursive PinKit PinKitTests Checks` | Swift formatting |
@@ -24,6 +26,8 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the pointer still. Tests briefly show windows and register shortcuts. Review skips separately. For visual changes, check light, dark, Reduce Transparency and Increase Contrast.
 
 For standalone build 19 the main app uses Hardened Runtime without App Sandbox. PinKitOCR has its own sandbox with only the App Sandbox entitlement and an embedded Info.plist. Test both the helper on its own and the parent-to-helper pipe. Do not add the Inherit entitlement to this build. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
+
+The workflow runs the core suite on macOS 15 with Xcode 26.3 and on the macOS 26 build runner. Both jobs must succeed before the preview can publish. Only the build job signs and packages artifacts. See the [compatibility matrix](docs/compatibility.md#english) for actual local coverage.
 
 ## 发布 · Releases
 

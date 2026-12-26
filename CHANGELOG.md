@@ -1,5 +1,25 @@
 # 更新记录 · Changelog
 
+## 0.4.3 · 未发布 / Unreleased
+
+- 滚动截图新增**自动滚动**。点击后向下滚动，随时可以暂停。页面没有新增内容时自动停下，保留预览。
+- 修复微信、钉钉长截图因局部刷新或单侧浮标而断拼的问题，减少将重复图案误判为反向滚动的情况。
+- 改进侧栏刷新的页面拼接。接缝无法确定时，点**手动补帧**，对齐预览后再接上。
+- 修复框选层还在退出时长截图偶尔启动失败的问题。改进文字边缘和颜色抖动的匹配，减少原生页面漏拼。
+- 长图编辑器支持 Page Up、Page Down、Home 和 End。滚动时工具栏保持原位。
+- 搜索历史时可直接按方向键、回车或 ⌘1–9。切换关键词或分类会取消上一次等待中的复制。面板打开时会复用近期图片预览，关闭后释放。
+- 切换快速连续复制时保留尚未处理的剪贴板记录。
+- 智能粘贴新增**网页兼容粘贴**，默认关闭。开启后可在已验证的网页输入框中插入文字或替换选区。
+
+- Choose **Auto Scroll** to scroll down during a scrolling capture. Pause at any time. When the page stops growing, PinKit stops scrolling and keeps the preview.
+- Fixed stitching interruptions caused by small redraws and floating badges in WeChat and DingTalk. Repeated patterns are less likely to trigger a false reversal.
+- Scrolling Capture now handles changing side margins. Choose **Align** to adjust the overlap before adding a frame.
+- Fixed an intermittent startup failure while the selection overlay closes. Stitching now tolerates small color changes when macOS redraws text and backgrounds.
+- Use Page Up, Page Down, Home and End in the long image editor. The toolbar stays put while scrolling.
+- History accepts arrow keys, Return and ⌘1–9 while a search runs. Changing the query or category cancels a pending copy. Image previews are reused until you close History.
+- Changing rapid copy detection preserves pending history entries.
+- **Web paste compatibility** is opt-in. Insert history text or replace the selection in a verified web field.
+
 ## [0.4.1](https://github.com/wanggang8/PinKit/releases/tag/v0.4.1) · 预览版 / Preview
 
 - 修复从截图工具栏或菜单栏启动滚动截图时，拾屏可能误选自己的框选层并提示切回应用的问题。选区超出窗口时保留框选，方便调整。

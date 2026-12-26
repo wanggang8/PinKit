@@ -18,6 +18,8 @@ actor ScrollStitcher {
   static let maximumHeight = 32_768
   private let pixelLimit: Int
   private var previous: Profile?
+  private var rejected: CGImage?
+  private var lastFrameRows: [UInt64]?
   private var strips = [CGImage]()
   private var edge: CGImage?
   private var height = 0
@@ -29,7 +31,24 @@ actor ScrollStitcher {
     self.pixelLimit = pixelLimit
   }
 
+  func adjustment() -> ScrollJoin? {
+    guard let frame = rejected, let seam = strips.last, status == .tooFast else { return nil }
+    return ScrollJoin(frame: frame, seam: seam, fixed: edge?.height ?? 0, direction: direction)
+  }
+
+  func accept(_ join: ScrollJoin) throws -> Progress {
+    guard rejected === join.frame, status == .tooFast,
+      join.range.contains(join.overlap), direction == 0 || (direction < 0) == join.upward,
+      let result = try append(join.frame, correction: join)
+    else { throw CaptureError.render }
+    return result
+  }
+
   func append(_ frame: CGImage) throws -> Progress? {
+    try append(frame, correction: nil)
+  }
+
+  private func append(_ frame: CGImage, correction: ScrollJoin?) throws -> Progress? {
     try Task.checkCancellation()
     let w = frame.width
     let h = frame.height
@@ -47,32 +66,46 @@ actor ScrollStitcher {
     }
 
     let next = try Self.profile(frame)
+    if correction == nil, lastFrameRows == next.rows {
+      if rejected != nil { rejected = frame }
+      return nil
+    }
+    lastFrameRows = next.rows
+    rejected = nil
+    func reject() -> Progress? {
+      rejected = frame
+      return status == .tooFast ? nil : progress(.tooFast)
+    }
     var count = h
     if let previous {
-      if previous.rows == next.rows {
+      let move: (delta: Int, edge: Int)
+      if let correction {
+        move = (correction.delta, correction.fixed)
+      } else if let match = try Self.offset(previous, next) {
+        move = match
+      } else {
+        return reject()
+      }
+      if move.delta == 0 {
         if status == .tooFast || status == .reversed {
           return progress(direction == 0 ? .ready : direction > 0 ? .down : .up)
         }
         return nil
-      }
-      guard let move = Self.offset(previous, next) else {
-        return status == .tooFast ? nil : progress(.tooFast)
       }
       let shift = move.delta
       if direction != 0 && direction != shift.signum() {
         return status == .reversed ? nil : progress(.reversed)
       }
       count = abs(shift)
-      if direction != 0 {
+      if direction != 0, correction == nil {
         let inset = edge?.height ?? 0
-        let unchanged =
-          shift < 0
-          ? previous.rows.prefix(inset) == next.rows.prefix(inset)
-          : previous.rows.suffix(inset) == next.rows.suffix(inset)
-        guard move.edge <= inset, unchanged, inset + count <= h else {
-          return status == .tooFast ? nil : progress(.tooFast)
+        let fixed = shift < 0 ? 0..<inset : (h - inset)..<h
+        guard move.edge <= inset, inset + count <= h,
+          fixed.allSatisfy({ previous.matches($0, in: next, at: $0) })
+        else {
+          return reject()
         }
-      } else if move.edge > 0, let first = strips.first {
+      } else if direction == 0, move.edge > 0, let first = strips.first {
         let top = shift < 0
         guard
           let cap = first.cropping(
@@ -149,91 +182,190 @@ actor ScrollStitcher {
     let rows: [UInt64]
     let sample: CGContext
 
-    // AppKit can redraw antialiased glyphs a couple of channel levels apart.
-    // Only verify an offset already established by unique, exact row matches.
-    func resembles(_ y: Int, in other: Profile, at otherY: Int) -> Bool {
-      guard let a = sample.data, let b = other.sample.data else { return false }
-      let first = a.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
-      let second = b.advanced(by: otherY * other.sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
-      let inset = max(1, sample.width / 24)
-      var changed = 0
-      for x in inset..<(sample.width - inset) {
-        let i = x * 4
-        var different = false
-        for c in i..<(i + 4) where first[c] != second[c] {
-          if abs(Int(first[c]) - Int(second[c])) > 2 { return false }
-          different = true
+    let columns: Range<Int>
+
+    init(sample: CGContext, columns: Range<Int>) throws {
+      guard let bytes = sample.data else { throw CaptureError.render }
+      self.columns = columns
+      self.sample = sample
+      rows = (0..<sample.height).map { y in
+        let line = bytes.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt32.self)
+        var value: UInt64 = 0
+        for x in columns { value = value &* 16_777_619 ^ UInt64(line[x]) }
+        return value
+      }
+    }
+
+    func rowEdgeHashes() -> [UInt64] {
+      guard let bytes = sample.data else { return [] }
+      let xs = columns
+      return rows.indices.map { y in
+        let p = bytes.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+        func brightness(_ x: Int) -> Int {
+          let i = x * 4
+          return Int(p[i]) + Int(p[i + 1]) + Int(p[i + 2])
         }
-        if different {
-          changed += 1
-          if changed > sample.width / 16 { return false }
+        var previous = brightness(xs.lowerBound)
+        var key: UInt64 = 0
+        for x in xs.dropFirst() {
+          let value = brightness(x)
+          if abs(value - previous) >= 96 {
+            key = key &* 16_777_619 ^ UInt64(x * 2 + (value > previous ? 1 : 0))
+          }
+          previous = value
+        }
+        return key
+      }
+    }
+
+    func matches(_ y: Int, in other: Profile, at otherY: Int) -> Bool {
+      changedPixels(y, in: other, at: otherY, budget: 0) != nil
+    }
+
+    func changedPixels(_ y: Int, in other: Profile, at otherY: Int, budget: Int, peak: Int = 255)
+      -> Int?
+    {
+      if rows[y] == other.rows[otherY] { return 0 }
+      guard let a = sample.data, let b = other.sample.data else { return nil }
+      let first = a.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+      let second = b.advanced(by: otherY * other.sample.bytesPerRow).assumingMemoryBound(
+        to: UInt8.self)
+      var count = 0
+      for x in columns {
+        let start = x * 4
+        var difference = 0
+        for i in start..<(start + 4) {
+          difference = max(difference, abs(Int(first[i]) - Int(second[i])))
+        }
+        if difference > 3 {
+          count += 1
+          if count > budget || difference > peak { return nil }
         }
       }
-      return true
+      return count
+    }
+
+    func localRepaintRows(in other: Profile) -> Int? {
+      var remaining = rows.count * columns.count / 100
+      var affected = 0
+      for y in rows.indices where rows[y] != other.rows[y] {
+        guard let count = changedPixels(y, in: other, at: y, budget: remaining) else {
+          return nil
+        }
+        remaining -= count
+        if count > 0 { affected += 1 }
+        if affected * 4 > rows.count { return nil }
+      }
+      return affected
     }
   }
 
   // Keep the vertical resolution. Ignore the margins where scroll indicators move.
   private static func profile(_ image: CGImage) throws -> Profile {
     let width = min(160, image.width)
-    guard let sample = Renderer.bitmap(width: width, height: image.height),
-      let bytes = sample.data
-    else { throw CaptureError.render }
+    guard let sample = Renderer.bitmap(width: width, height: image.height) else {
+      throw CaptureError.render
+    }
     sample.interpolationQuality = .none
     sample.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
     let inset = max(1, width / 24)
-    let rows = (0..<image.height).map { y in
-      let line = bytes.advanced(by: y * sample.bytesPerRow).assumingMemoryBound(to: UInt32.self)
-      var value: UInt64 = 0
-      for x in inset..<(width - inset) {
-        value = value &* 16_777_619 ^ UInt64(line[x])
+    return try Profile(sample: sample, columns: inset..<(width - inset))
+  }
+
+  private static func offset(_ a: Profile, _ b: Profile) throws -> (delta: Int, edge: Int)? {
+    if let full = match(a, b) { return full }
+    let margin = a.columns.count / 6
+    var result: (delta: Int, edge: Int)?
+    for band in [a.columns.dropFirst(margin), a.columns.dropLast(margin)] {
+      let left = try Profile(sample: a.sample, columns: band)
+      let right = try Profile(sample: b.sample, columns: band)
+      guard let motion = match(left, right) else { continue }
+      if let prior = result {
+        guard prior.delta == motion.delta else { return nil }
+        result = (motion.delta, min(prior.edge, motion.edge))
+      } else {
+        result = motion
       }
-      return value
     }
-    return Profile(rows: rows, sample: sample)
+    // A badge can repaint after the scroll has settled. Never let it outrank a measured shift.
+    if result == nil, a.localRepaintRows(in: b) != nil { return (0, 0) }
+    return result
   }
 
   // Unique rows vote for an offset. Repeated blank or patterned rows cannot
   // establish a match. Validate the entire overlap before accepting a seam.
-  private static func offset(_ a: Profile, _ b: Profile) -> (delta: Int, edge: Int)? {
-    let old = a.rows
-    let new = b.rows
+  private static func match(_ a: Profile, _ b: Profile) -> (delta: Int, edge: Int)? {
+    if a.rows == b.rows { return (0, 0) }
+    if let delta = displacement(a.rows, b.rows),
+      let edge = verifiedEdge(a, b, delta: delta)
+    {
+      return (delta, edge)
+    }
+    if a.rows.indices.allSatisfy({ a.matches($0, in: b, at: $0) }) { return (0, 0) }
+    guard let delta = displacement(a.rowEdgeHashes(), b.rowEdgeHashes()),
+      let edge = verifiedEdge(a, b, delta: delta)
+    else { return nil }
+    return (delta, edge)
+  }
+
+  private static func displacement(_ old: [UInt64], _ new: [UInt64]) -> Int? {
     var index: [UInt64: Int] = [:]
     for (y, line) in old.enumerated() {
       index[line] = index[line] == nil ? y : -1
     }
     var votes: [Int: Int] = [:]
     for (y, line) in new.enumerated() {
-      guard let from = index[line], from >= 0, from != y else { continue }
+      // A row that is still at its source can reappear in a badge without scrolling.
+      guard let from = index[line], from >= 0, new[from] != line else { continue }
       votes[from - y, default: 0] += 1
     }
     guard let (delta, support) = votes.max(by: { $0.value < $1.value }),
       support >= 3, !votes.contains(where: { $0.key != delta && $0.value >= support }),
       abs(delta) <= old.count * 4 / 5
     else { return nil }
-    let overlap = old.count - abs(delta)
-    func matches(_ y: Int) -> Bool { old[y + max(delta, 0)] == new[y + max(-delta, 0)] }
-    guard let body = movingRange(old, new, overlap: overlap, matches: matches) else { return nil }
-    guard body.count >= 3, abs(delta) <= body.count * 4 else { return nil }
+    return delta
+  }
+
+  private static func verifiedEdge(_ a: Profile, _ b: Profile, delta: Int) -> Int? {
+    let overlap = a.rows.count - abs(delta)
+    func aligned(_ y: Int) -> Bool {
+      a.matches(y + max(delta, 0), in: b, at: y + max(-delta, 0))
+    }
+    guard let body = movingRange(a, b, overlap: overlap, matches: aligned),
+      body.count >= 3, abs(delta) <= body.count * 4
+    else { return nil }
+    // A small animation can look like a moving strip between two large fixed bars.
+    // Its offset must improve alignment across the whole overlap.
+    if body.count < overlap, let stationary = a.localRepaintRows(in: b) {
+      var mismatches = 0
+      for y in 0..<overlap where !aligned(y) {
+        mismatches += 1
+        if mismatches >= stationary { return nil }
+      }
+    }
     var score = 0
     for y in body {
-      if matches(y) || a.resembles(y + max(delta, 0), in: b, at: y + max(-delta, 0)) {
+      if a.changedPixels(
+        y + max(delta, 0), in: b, at: y + max(-delta, 0),
+        budget: a.columns.count / 8, peak: 16) != nil
+      {
         score += 1
       }
     }
     guard score * 10 >= body.count * 9 else { return nil }
-    return (delta, delta > 0 ? overlap - body.upperBound : body.lowerBound)
+    return delta > 0 ? overlap - body.upperBound : body.lowerBound
   }
 
   private static func movingRange(
-    _ old: [UInt64], _ new: [UInt64], overlap: Int,
+    _ old: Profile, _ new: Profile, overlap: Int,
     matches: (Int) -> Bool
   ) -> Range<Int>? {
     var top = 0
     var bottom = 0
-    while top < overlap, old[top] == new[top] { top += 1 }
+    while top < overlap, old.matches(top, in: new, at: top) { top += 1 }
     while top > 0, matches(top - 1) { top -= 1 }
-    while bottom < overlap, old[old.count - 1 - bottom] == new[new.count - 1 - bottom] {
+    let last = old.rows.count - 1
+    while bottom < overlap, old.matches(last - bottom, in: new, at: last - bottom) {
       bottom += 1
     }
     while bottom > 0, matches(overlap - bottom) { bottom -= 1 }

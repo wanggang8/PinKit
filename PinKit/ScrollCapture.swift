@@ -16,30 +16,47 @@ enum ScrollTargetError: LocalizedError {
   }
 }
 
-struct ScrollTarget {
+struct ScrollTarget: Equatable {
   let id: Int
   let application: NSRunningApplication
+  let frame: CGRect
 
   @MainActor static func below(_ panel: NSWindow, area: CGRect) throws -> ScrollTarget {
     let center = CGPoint(x: area.midX, y: area.midY)
     let id = NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: panel.windowNumber)
+    let target = try resolve(id: id)
+    guard let primary = NSScreen.screens.first else { throw ScrollTargetError.missing }
+    let region = CGRect(
+      x: area.minX, y: primary.frame.maxY - area.maxY, width: area.width, height: area.height)
+    guard target.frame.insetBy(dx: -1, dy: -1).contains(region) else {
+      throw ScrollTargetError.outside
+    }
+    return target
+  }
+
+  @MainActor func validate(windowAtCenter: Int) throws {
+    guard NSWorkspace.shared.frontmostApplication == application else {
+      throw ScrollTargetError.switched
+    }
+    guard windowAtCenter == id, (try? Self.resolve(id: id)) == self else {
+      throw ScrollTargetError.changed
+    }
+  }
+
+  @MainActor static func resolve(id: Int) throws -> ScrollTarget {
     guard id > 0, let windowID = CGWindowID(exactly: id),
       let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
       let row = info.first, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
       let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
       let bounds = row[kCGWindowBounds as String] as? [String: Any],
-      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
-      let primary = NSScreen.screens.first
+      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
     else { throw ScrollTargetError.missing }
-    let region = CGRect(
-      x: area.minX, y: primary.frame.maxY - area.maxY, width: area.width, height: area.height)
-    guard frame.insetBy(dx: -1, dy: -1).contains(region) else { throw ScrollTargetError.outside }
-    return ScrollTarget(id: id, application: app)
+    return ScrollTarget(id: id, application: app, frame: frame)
   }
 }
 
 private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
-  let (frames, input) = AsyncThrowingStream<CGImage, Error>.makeStream(
+  let (frames, input) = AsyncThrowingStream<(CGImage, ContinuousClock.Instant), Error>.makeStream(
     bufferingPolicy: .bufferingNewest(1))
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -57,6 +74,7 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
       SCFrameStatus(rawValue: code) == .complete,
       let buffer = sample.imageBuffer
     else { return }
+    let receivedAt = ContinuousClock.now
     var image: CGImage?
     guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr,
       let image
@@ -64,7 +82,7 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
       input.finish(throwing: CaptureError.render)
       return
     }
-    input.yield(image)
+    input.yield((image, receivedAt))
   }
 }
 
@@ -111,42 +129,84 @@ final class ScrollCapture {
   private let center: CGPoint
   private let feed = ScrollFrames()
   private let stitcher = ScrollStitcher()
+  private let autoScroll = AutoScroll()
   private let overlay: ScrollOverlay
   var progress: ScrollStitcher.Progress? { overlay.progress }
   private var task: Task<Void, Never>?
+  private var adjustmentTask: Task<Void, Never>?
   var onFinish: (Result<CGImage, Error>?) -> Void = { _ in }
 
   init(area: CGRect, screen: CGRect, target: ScrollTarget? = nil) {
     self.target = target
     center = CGPoint(x: area.midX, y: area.midY)
     overlay = ScrollOverlay(area: area, screen: screen)
+    overlay.onAdjust = { [weak self] in self?.adjust() }
+    overlay.onApply = { [weak self] in self?.adjust($0) }
     overlay.onDone = { [weak self] in self?.complete() }
-    overlay.onCancel = { [weak self] in self?.onFinish(nil) }
+    overlay.onCancel = { [weak self] in
+      self?.autoScroll.end()
+      self?.onFinish(nil)
+    }
+    if let target, target.application != .current {
+      let distance = min(240, area.height / 3)
+      autoScroll.post = { [weak self] in
+        guard let self else { throw CancellationError() }
+        guard !self.overlay.controlsCoverCenter else { throw ScrollWheelError.covered }
+        try ScrollWheel.post(to: target, at: self.center, distance: distance)
+      }
+      autoScroll.onInterrupt = { [weak self] in self?.interrupt($0) }
+    }
+  }
+
+  private func adjust(_ join: ScrollJoin? = nil) {
+    guard adjustmentTask == nil, overlay.interruption == nil, !overlay.finishing else { return }
+    adjustmentTask = Task {
+      defer { adjustmentTask = nil }
+      do {
+        try checkFocus()
+        if let join {
+          let progress = try await stitcher.accept(join)
+          try Task.checkCancellation()
+          overlay.join = nil
+          overlay.update(progress)
+          autoScroll.update(progress.status, height: progress.height, receivedAt: .now)
+          if progress.status == .limit { feed.input.finish() }
+        } else {
+          let candidate = await stitcher.adjustment()
+          try Task.checkCancellation()
+          overlay.join = candidate
+        }
+      } catch {
+        if !Task.isCancelled { interrupt(error) }
+      }
+    }
   }
 
   private func checkFocus() throws {
     try Task.checkCancellation()
-    guard let target else { return }
-    guard NSWorkspace.shared.frontmostApplication == target.application else {
-      throw ScrollTargetError.switched
-    }
-    if overlay.windowBelow(at: center) != target.id {
-      throw ScrollTargetError.changed
-    }
+    try target?.validate(windowAtCenter: overlay.windowBelow(at: center))
   }
 
-  private func handOff() async throws {
+  private func handOff(dismissing selectionWindow: Int?) async throws {
     try Task.checkCancellation()
     guard let target = target?.application, target != .current else { return }
     let workspace = NSWorkspace.shared
     if workspace.frontmostApplication == .current {
       NSApp.yieldActivation(to: target)
       guard target.activate() else { throw ScrollTargetError.inactive }
-      let deadline = ContinuousClock.now + .seconds(1)
-      while workspace.frontmostApplication == .current || workspace.frontmostApplication == nil {
-        guard ContinuousClock.now < deadline else { throw ScrollTargetError.inactive }
-        try await Task.sleep(for: .milliseconds(16))
+    }
+    let deadline = ContinuousClock.now + .seconds(1)
+    while true {
+      let front = workspace.frontmostApplication
+      if front == target {
+        guard let selectionWindow, overlay.windowBelow(at: center) == selectionWindow else { break }
+      } else if front != nil, front != .current {
+        throw ScrollTargetError.switched
       }
+      guard ContinuousClock.now < deadline else {
+        throw front == target ? ScrollTargetError.changed : ScrollTargetError.inactive
+      }
+      try await Task.sleep(for: .milliseconds(16))
     }
     try checkFocus()
     workspace.notificationCenter.addObserver(
@@ -162,8 +222,10 @@ final class ScrollCapture {
     interrupt(ScrollTargetError.switched)
   }
 
-  func start(display: Display, rect: CGRect, source: Source? = nil) {
-    overlay.show()
+  func start(
+    display: Display, rect: CGRect, dismissing selectionWindow: Int? = nil, source: Source? = nil
+  ) {
+    overlay.show(autoScroll: autoScroll)
     task = Task {
       do {
         guard rect.height <= CGFloat(ScrollStitcher.maximumHeight),
@@ -171,7 +233,7 @@ final class ScrollCapture {
         else {
           throw ClipboardError.tooLarge
         }
-        try await handOff()
+        try await handOff(dismissing: selectionWindow)
         let (filter, config) = try await (source ?? applicationSource)(display, rect)
         try checkFocus()
         config.showsCursor = false
@@ -184,14 +246,21 @@ final class ScrollCapture {
           feed, type: .screen, sampleHandlerQueue: DispatchQueue(label: "PinKit.scroll"))
         try await stream.startCapture()
         do {
-          for try await image in feed.frames {
+          defer {
+            autoScroll.end()
+            adjustmentTask?.cancel()
+            overlay.join = nil
+          }
+          for try await (image, receivedAt) in feed.frames {
             try checkFocus()
             guard image.width == Int(rect.width), image.height == Int(rect.height) else {
               throw CaptureError.displayChanged
             }
+            guard adjustmentTask == nil, overlay.join == nil else { continue }
             if let progress = try await stitcher.append(image) {
               try Task.checkCancellation()
               overlay.update(progress)
+              autoScroll.update(progress.status, height: progress.height, receivedAt: receivedAt)
               if progress.status == .limit { break }
             }
           }
@@ -212,6 +281,8 @@ final class ScrollCapture {
   }
 
   func interrupt(_ error: Error) {
+    autoScroll.end()
+    adjustmentTask?.cancel()
     if !overlay.hasFrame {
       onFinish(.failure(error))
     } else {
@@ -220,7 +291,10 @@ final class ScrollCapture {
   }
 
   func complete() {
-    guard overlay.hasFrame, !overlay.finishing else { return }
+    guard overlay.hasFrame, !overlay.finishing, adjustmentTask == nil, overlay.join == nil else {
+      return
+    }
+    autoScroll.end()
     overlay.finishing = true
     feed.input.finish()
     let capture = task
@@ -236,6 +310,8 @@ final class ScrollCapture {
   }
 
   func close() {
+    autoScroll.end()
+    adjustmentTask?.cancel()
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     onFinish = { _ in }
     task?.cancel()

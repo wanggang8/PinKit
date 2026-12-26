@@ -214,3 +214,39 @@ extension CaptureGuideTests {
     XCTAssertTrue((view.accessibilityValue() as? String)?.hasPrefix("#") == true)
   }
 }
+
+extension CaptureGuideTests {
+  func testPagingLongImageKeepsSelectionAndToolbarFixed() throws {
+    let display = Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 820, height: 520), scale: 1)
+    let image = try testFrame(width: 640, height: 2400).image
+    let panel = CapturePanel(frame: FrozenDisplay(display: display, image: image))
+    defer { panel.close() }
+    let canvas = panel.canvas
+    canvas.selectLongImage()
+    canvas.layoutSubtreeIfNeeded()
+    let selection = try XCTUnwrap(canvas.editor.selection)
+    let bar = canvas.toolbar.frame
+    let top = try XCTUnwrap(canvas.selectionInScreen).minY
+    func page(_ code: Int) throws -> CGFloat {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [.function], timestamp: 0,
+          windowNumber: panel.windowNumber, context: nil, characters: "",
+          charactersIgnoringModifiers: "",
+          isARepeat: false, keyCode: UInt16(code)))
+      canvas.keyDown(with: event)
+      canvas.layoutSubtreeIfNeeded()
+      XCTAssertEqual(canvas.editor.selection, selection)
+      XCTAssertEqual(canvas.toolbar.frame, bar)
+      return try XCTUnwrap(canvas.selectionInScreen).minY
+    }
+    let second = try page(kVK_PageDown)
+    XCTAssertGreaterThan(second, top)
+    XCTAssertEqual(try page(kVK_PageUp), top, accuracy: 0.5)
+    let end = try page(kVK_End)
+    XCTAssertGreaterThan(end, second)
+    XCTAssertEqual(try page(kVK_PageDown), end)
+    XCTAssertEqual(try page(kVK_Home), top)
+    XCTAssertEqual(try page(kVK_PageUp), top)
+  }
+}
