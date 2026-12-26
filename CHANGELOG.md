@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.4.4 · 未发布 / Unreleased
+## [0.4.4](https://github.com/wanggang8/PinKit/releases/tag/v0.4.4) · 正式版 / Release
 
 - 安装和更新请从 GitHub 的 Latest 下载。主程序和识字程序沿用固定发布证书，常规构建不再提供临时签名安装包。
 - 统一由历史库管理数据库事务，保留现有记录、收藏和存储格式。

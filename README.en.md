@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wanggang8/PinKit/releases"><img src="docs/download-en.svg" alt="Download for macOS" width="212" /></a>
+  <a href="https://github.com/wanggang8/PinKit/releases/latest"><img src="docs/download-en.svg" alt="Download for macOS" width="212" /></a>
 </p>
 
 <p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple silicon &amp; Intel &nbsp; · &nbsp; Persistent signature · Not notarized by Apple</sub></p>
@@ -105,7 +105,7 @@ To open PinKit automatically, enable **Launch at login** in Settings → General
 <details>
 <summary><strong>Install, verify and grant permissions</strong></summary>
 
-1. Open [Releases](https://github.com/wanggang8/PinKit/releases). Download the matching `.dmg` and `.dmg.sha256` under **Assets**. In the download directory, run `shasum -a 256 -c PinKit-*.dmg.sha256` and look for `OK` next to the file. A checksum verifies file integrity. It cannot identify the publisher.
+1. Open [Releases](https://github.com/wanggang8/PinKit/releases/latest). Download the matching `.dmg` and `.dmg.sha256` under **Assets**. In the download directory, run `shasum -a 256 -c PinKit-*.dmg.sha256` and look for `OK` next to the file. A checksum verifies file integrity. It cannot identify the publisher.
 2. Open the DMG, drag **拾屏** to Applications and eject the disk image. Launch PinKit from Applications and look for the viewfinder in the menu bar.
 3. At first capture, allow PinKit in System Settings → Privacy & Security → Screen & System Audio Recording (Screen Recording on some versions). Quit and reopen PinKit.
 

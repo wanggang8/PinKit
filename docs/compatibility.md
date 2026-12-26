@@ -2,6 +2,16 @@
 
 [English](#english)
 
+## 0.4.4 正式版 · 构建 26
+
+[发布流水线](https://github.com/wanggang8/PinKit/actions/runs/51928256394)在 Intel 运行器上完成以下检查。
+
+- [macOS 15.8.3 · Xcode 26.3](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160551151679) 和 [macOS 26 · Xcode 26.6](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160551151954) 各通过 104 项核心测试，覆盖历史事务回滚、图标、语言切换和权限设置链接。
+- [macOS 15 启动检查](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160554119655)下载由 macOS 26 打包的同一份 DMG，验证校验和、主程序与识字程序的签名、两种图标资源，并确认拾屏作为菜单栏应用完成启动。
+- 发布包包含 arm64 和 x86_64。此次云端检查未在 Apple 芯片或 macOS 14 上运行。下方真实聊天和网页记录来自 0.4.3。
+
+## 0.4.3 应用实测
+
 0.4.3 构建 25，2026-12-26，Apple M4 Pro，macOS 27.3，单块 2 倍屏。验收使用隔离测试包和已有权限。网页用自建页面测试。聊天窗口只在获准的现有会话中验证滚动截图。
 
 | 环境 | 滚动截图 | 智能粘贴 |
@@ -20,6 +30,16 @@
 - **系统与硬件**。工程最低部署版本为 macOS 14。[macOS 26 发布构建](https://github.com/wanggang8/PinKit/actions/runs/51901746260/job/160466574756)通过了核心测试、签名和打包。[macOS 15 上的 Xcode 26.3](https://github.com/wanggang8/PinKit/actions/runs/51902030322/job/160467491101) 在编译 HistoryStore.swift 时报告并发隔离错误，未能运行测试。macOS 15 的运行兼容性尚未验证。混合倍率、负坐标、跨屏坐标和截图期间显示器变化采用模拟测试。没有旧版系统、不同倍率的实体双屏、热插拔、跨空间全屏切换或单应用权限的本轮实机结论。不把测试程序的事件当作实体触控板测试。
 
 ## English
+
+### PinKit 0.4.4 · Build 26
+
+The [release workflow](https://github.com/wanggang8/PinKit/actions/runs/51928256394) ran on Intel hosts.
+
+- All 104 core tests passed on both [macOS 15.8.3 with Xcode 26.3](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160551151679) and [macOS 26 with Xcode 26.6](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160551151954). Coverage included transaction rollback, icon resources, language switching and permission links.
+- The [macOS 15 launch check](https://github.com/wanggang8/PinKit/actions/runs/51928256394/job/160554119655) downloaded the same DMG built on macOS 26, verified its checksum, both executable signatures and both icon formats, and confirmed that PinKit finished launching as a menu bar app.
+- The release contains arm64 and x86_64 binaries. This run did not execute on Apple silicon or macOS 14. The chat and browser results below are from 0.4.3.
+
+### PinKit 0.4.3 app coverage
 
 Build 25 of PinKit 0.4.3 ran on an Apple M4 Pro Mac with macOS 27.3 and one 2× display. An isolated test app used existing permissions. Web tests used local fixtures. Live chat tests were limited to scrolling capture in approved conversations.
 

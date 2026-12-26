@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wanggang8/PinKit/releases"><img src="docs/download-zh.svg" alt="下载 macOS 正式版" width="212" /></a>
+  <a href="https://github.com/wanggang8/PinKit/releases/latest"><img src="docs/download-zh.svg" alt="下载 macOS 正式版" width="212" /></a>
 </p>
 
 <p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple 芯片与 Intel &nbsp; · &nbsp; 固定签名，未经 Apple 公证</sub></p>
@@ -105,7 +105,7 @@ macOS 27.3 起，在「系统设置 → 隐私与安全 → 系统与 App 保护
 <details>
 <summary><strong>安装、校验与录屏授权</strong></summary>
 
-1. 打开 [Releases](https://github.com/wanggang8/PinKit/releases)，在同一版本的 **Assets** 下下载 `.dmg` 和 `.dmg.sha256`。在下载目录运行 `shasum -a 256 -c PinKit-*.dmg.sha256`，确认对应文件显示 `OK`。校验和能检查文件完整性，不能认证发布者。
+1. 打开 [Releases](https://github.com/wanggang8/PinKit/releases/latest)，在同一版本的 **Assets** 下下载 `.dmg` 和 `.dmg.sha256`。在下载目录运行 `shasum -a 256 -c PinKit-*.dmg.sha256`，确认对应文件显示 `OK`。校验和能检查文件完整性，不能认证发布者。
 2. 双击 DMG，把「拾屏」拖入「应用程序」。推出磁盘映像，从「应用程序」启动拾屏，在屏幕顶部的菜单栏找取景框图标。
 3. 第一次截图时，在「系统设置 → 隐私与安全 → 录屏与系统录音」中允许拾屏录制屏幕。旧版系统可能称为「屏幕录制」。退出并重新打开拾屏。
 
