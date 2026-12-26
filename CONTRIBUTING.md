@@ -27,7 +27,9 @@ Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the
 
 For standalone build 19 the main app uses Hardened Runtime without App Sandbox. PinKitOCR has its own sandbox with only the App Sandbox entitlement and an embedded Info.plist. Test both the helper on its own and the parent-to-helper pipe. Do not add the Inherit entitlement to this build. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
 
-The workflow runs the core suite on macOS 15 with Xcode 26.3 and on the macOS 26 build runner. The workflow publishes a preview automatically only when both jobs succeed. The macOS 15 test host omits the Icon Composer asset because the runner's asset compiler crashes on it. The macOS 26 job uses a separate checkout with the full icon and handles signing and packaging. See the [compatibility matrix](docs/compatibility.md#english) for actual local coverage.
+The core suite runs on macOS 15 with Xcode 26.3 and on the macOS 26 build runner. The macOS 26 runner builds the universal DMG. On main, version tags and manual runs, a separate macOS 15 runner checks its checksum, signature and icon resources, then launches the packaged app. Publishing requires all three jobs to pass. See the [compatibility matrix](docs/compatibility.md#english) for the scope of testing.
+
+The macOS 26.2 SDK in Xcode 26.3 uses `PinKit/AppIcon.icns` because its asset compiler crashes on the Icon Composer source on macOS 15. Other SDKs compile `PinKit/AppIcon.icon` and generate both icon formats. When changing the icon, refresh the checked-in file from `Contents/Resources/AppIcon.icns` of a fresh build with the newer SDK.
 
 ## 发布 · Releases
 

@@ -56,38 +56,10 @@ private final class Database {
       throw HistoryError.database(status)
     }
     handle = db
-    var version = 0
-    try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-    guard version <= 1 else { throw HistoryError.version }
-    if version == 0 {
-      try transaction {
-        try execute(
-          """
-          CREATE TABLE clips(
-            id TEXT PRIMARY KEY, kind INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL,
-            star INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
-            digest BLOB NOT NULL, payload BLOB NOT NULL)
-          """)
-        try execute("CREATE INDEX by_content ON clips(digest)")
-        try execute("PRAGMA user_version=1")
-      }
-    }
   }
   deinit { sqlite3_close(handle) }
 
   var affected: Int32 { sqlite3_changes(handle) }
-
-  func transaction<T>(_ work: () throws -> T) throws -> T {
-    try execute("BEGIN IMMEDIATE")
-    do {
-      let result = try work()
-      try execute("COMMIT")
-      return result
-    } catch {
-      try execute("ROLLBACK")
-      throw error
-    }
-  }
 
   func execute(
     _ sql: String, _ values: [Value] = [], row: (OpaquePointer) throws -> Void = { _ in }
@@ -171,8 +143,36 @@ actor HistoryStore {
         attributes: [.posixPermissions: 0o700])
     }
     let db = try Database(url?.path ?? ":memory:")
+    var version = 0
+    try db.execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
+    guard version <= 1 else { throw HistoryError.version }
+    if version == 0 {
+      try transaction(on: db) { db in
+        try db.execute(
+          """
+          CREATE TABLE clips(
+            id TEXT PRIMARY KEY, kind INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL,
+            star INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+            digest BLOB NOT NULL, payload BLOB NOT NULL)
+          """)
+        try db.execute("CREATE INDEX by_content ON clips(digest)")
+        try db.execute("PRAGMA user_version=1")
+      }
+    }
     connection = db
     return db
+  }
+
+  private func transaction<T>(on db: Database, _ work: (Database) throws -> T) throws -> T {
+    try db.execute("BEGIN IMMEDIATE")
+    do {
+      let result = try work(db)
+      try db.execute("COMMIT")
+      return result
+    } catch {
+      try db.execute("ROLLBACK")
+      throw error
+    }
   }
 
   func list() throws -> [HistoryRow] {
@@ -202,14 +202,14 @@ actor HistoryStore {
   }
 
   func clip(_ id: String) throws -> Clip {
-    let clip = try entry(id).clip
+    let clip = try entry(id, in: open()).clip
     if clip.kind != .text { recentImage = (id, clip.data.count) }
     return clip
   }
 
-  private func entry(_ id: String) throws -> Entry {
+  private func entry(_ id: String, in db: Database) throws -> Entry {
     var result: Entry?
-    try open().execute(
+    try db.execute(
       "SELECT kind,created,payload,updated,star FROM clips WHERE id=?", [.string(id)]
     ) { s in
       guard let kind = Clip.Kind(rawValue: Int(sqlite3_column_int(s, 0))),
@@ -228,7 +228,7 @@ actor HistoryStore {
 
   func thumbnail(_ id: String, size: Int) throws -> CGImage {
     try Task.checkCancellation()
-    return try entry(id).clip.image(maxSize: size)
+    return try entry(id, in: open()).clip.image(maxSize: size)
   }
 
   private func makeRoom(_ db: Database, bytes: Int, evict: Bool) throws {
@@ -260,7 +260,7 @@ actor HistoryStore {
     guard value.kind != .text, let recentImage, recentImage.byteCount == value.data.count,
       let db = connection
     else { return false }
-    return try db.transaction {
+    return try transaction(on: db) { db in
       try db.execute(
         "UPDATE clips SET updated=? WHERE id=? AND kind=? AND payload=?",
         [.time(Date()), .string(recentImage.id), .number(value.kind.rawValue), .bytes(value.data)])
@@ -278,8 +278,7 @@ actor HistoryStore {
     if try refreshRecentImage(value) { return }
     let content = try Content(value)
     try Task.checkCancellation()
-    let db = try open()
-    let recorded = try db.transaction { () -> String? in
+    let recorded = try transaction(on: open()) { db -> String? in
       var matches: [String] = []
       try db.execute(
         "SELECT id FROM clips WHERE digest=? AND width=? AND height=?",
@@ -288,7 +287,7 @@ actor HistoryStore {
         matches.append(String(cString: sqlite3_column_text($0, 0)))
       }
       for id in matches {
-        let existing = try entry(id)
+        let existing = try entry(id, in: db)
         let old = existing.clip
         if try old.data != value.data && Content(old).pixels != content.pixels { continue }
         guard old.kind != .capture || allowCaptures else { return nil }
@@ -299,7 +298,7 @@ actor HistoryStore {
           if old.kind == .capture { replacement.created = old.created }
           try insert(
             Entry(id: id, clip: replacement, updated: Date(), star: existing.star),
-            content: content, evict: true)
+            content: content, into: db, evict: true)
         } else {
           try db.execute("UPDATE clips SET updated=? WHERE id=?", [.time(Date()), .string(id)])
         }
@@ -309,15 +308,14 @@ actor HistoryStore {
       let id = UUID().uuidString
       try insert(
         Entry(id: id, clip: value, updated: Date(), star: false), content: content,
-        evict: true)
+        into: db, evict: true)
       try Task.checkCancellation()
       return id
     }
     if let recorded, value.kind != .text { recentImage = (recorded, value.data.count) }
   }
 
-  private func insert(_ item: Entry, content: Content, evict: Bool) throws {
-    let db = try open()
+  private func insert(_ item: Entry, content: Content, into db: Database, evict: Bool) throws {
     try makeRoom(db, bytes: item.clip.data.count, evict: evict)
     try db.execute(
       "INSERT INTO clips VALUES(?,?,?,?,?,?,?,?,?)",
@@ -337,10 +335,9 @@ actor HistoryStore {
   }
 
   func remove(_ row: HistoryRow) throws -> Entry {
-    let db = try open()
-    return try db.transaction {
+    return try transaction(on: open()) { db in
       try Task.checkCancellation()
-      let saved = try entry(row.id)
+      let saved = try entry(row.id, in: db)
       try db.execute("DELETE FROM clips WHERE id=?", [.string(row.id)])
       try Task.checkCancellation()
       return saved
@@ -349,15 +346,14 @@ actor HistoryStore {
 
   func restore(_ removed: Entry) throws {
     let content = try Content(removed.clip)
-    let db = try open()
-    try db.transaction {
+    try transaction(on: open()) { db in
       var duplicate = false
       try db.execute(
         "SELECT id FROM clips WHERE digest=? AND width=? AND height=?",
         [.bytes(content.digest), .number(content.width), .number(content.height)]
       ) { _ in duplicate = true }
       if duplicate { throw HistoryError.capacity }
-      try insert(removed, content: content, evict: false)
+      try insert(removed, content: content, into: db, evict: false)
     }
   }
 

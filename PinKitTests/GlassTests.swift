@@ -88,8 +88,12 @@ final class GlassTests: XCTestCase {
 
   func testIconResources() throws {
     let bundle = Bundle.main
-    XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleIconName") as? String, "AppIcon")
-    XCTAssertNotNil(bundle.url(forResource: "Assets", withExtension: "car"))
+    let sdk = try XCTUnwrap(bundle.object(forInfoDictionaryKey: "DTSDKName") as? String)
+    if !sdk.hasPrefix("macosx26.2") {
+      XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleIconName") as? String, "AppIcon")
+      XCTAssertNotNil(bundle.url(forResource: "Assets", withExtension: "car"))
+    }
+    XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String, "AppIcon")
     let legacy = try XCTUnwrap(bundle.url(forResource: "AppIcon", withExtension: "icns"))
     let icon = try XCTUnwrap(NSImage(contentsOf: legacy))
     XCTAssertTrue(icon.isValid)

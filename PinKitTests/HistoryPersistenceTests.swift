@@ -88,6 +88,34 @@ import XCTest
     }
   }
 
+  func testInsertFailureRollsBackEvictionAndReleasesTransaction() async throws {
+    try await withDatabase { _, path, _ in
+      let store = HistoryStore(url: path, maxCount: 1)
+      try await store.record(.text("keep"))
+      let before = try await store.list()
+      var handle: OpaquePointer?
+      XCTAssertEqual(sqlite3_open(path.path, &handle), SQLITE_OK)
+      defer { sqlite3_close(handle) }
+      let reject = """
+        CREATE TRIGGER reject_insert BEFORE INSERT ON clips
+        BEGIN SELECT RAISE(ABORT, 'insert rejected'); END
+        """
+      XCTAssertEqual(sqlite3_exec(handle, reject, nil, nil, nil), SQLITE_OK)
+      do {
+        try await store.record(.text("replacement"))
+        XCTFail("The insert should fail after evicting the oldest row")
+      } catch HistoryError.database(let code) {
+        XCTAssertEqual(code, SQLITE_CONSTRAINT)
+      }
+      let restored = try await HistoryStore(url: path).list()
+      XCTAssertEqual(restored.map(\.id), before.map(\.id))
+      XCTAssertEqual(sqlite3_exec(handle, "DROP TRIGGER reject_insert", nil, nil, nil), SQLITE_OK)
+      try await store.record(.text("replacement"))
+      let rows = try await store.list()
+      XCTAssertEqual(rows.map(\.title), ["replacement"])
+    }
+  }
+
   func testFailedInitializationRollsBackAndLockedDatabaseReportsFailure() async throws {
     try await withDatabase { model, path, _ in
       try FileManager.default.createDirectory(

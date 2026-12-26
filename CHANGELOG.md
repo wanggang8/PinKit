@@ -1,5 +1,13 @@
 # 更新记录 · Changelog
 
+## 0.4.4 · 未发布 / Unreleased
+
+- 统一由历史库管理数据库事务，保留现有记录、收藏和存储格式。
+- 使用 Xcode 26.3 构建时采用传统应用图标。发布构建保留 Liquid Glass 图标，并在 macOS 15 上检查同一份通用安装包能否启动。
+
+- History now manages each transaction on one connection. Existing entries, favorites and the database format are unchanged.
+- Builds with Xcode 26.3 use the classic app icon. Release builds retain the Liquid Glass icon, and CI checks that the app in the universal DMG launches on macOS 15.
+
 ## [0.4.3](https://github.com/wanggang8/PinKit/releases/tag/v0.4.3) · 预览版 / Preview
 
 - 滚动截图新增**自动滚动**。点击后向下滚动，随时可以暂停。页面没有新增内容时自动停下，保留预览。
