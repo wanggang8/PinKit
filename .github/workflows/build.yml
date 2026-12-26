@@ -31,9 +31,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: |
+      - name: Run core tests on macOS 15
+        run: |
           sw_vers
           xcodebuild -version
+          # Xcode 26.3's AssetCatalogAgent crashes on the macOS 15 runner's Icon Composer input.
+          # The macOS 26 build uses a separate checkout with the full app icon.
+          mv PinKit/AppIcon.icon "$RUNNER_TEMP/"
           scripts/test.sh core
 
   build:
