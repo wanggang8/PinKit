@@ -29,6 +29,9 @@ final class ScrollOverlay: ObservableObject {
   private let controls: ScrollControls
   private let picture = NSImageView()
   private let viewport = CALayer()
+  #if DEBUG
+    fileprivate(set) var buttonFrames: [String: CGRect] = [:]
+  #endif
   private(set) var initialHeight = 0
   private var growingUp = false
   private let seam = ScrollSeamView()
@@ -198,6 +201,21 @@ private struct ScrollGrip: NSViewRepresentable {
   func updateNSView(_ nsView: Handle, context: Context) {}
 }
 
+extension View {
+  @MainActor fileprivate func scrollButton(_ id: String, in overlay: ScrollOverlay) -> some View {
+    let button = accessibilityIdentifier(id)
+    #if DEBUG
+      return button.onGeometryChange(for: CGRect.self) {
+        $0.frame(in: .named("scrollBar"))
+      } action: {
+        overlay.buttonFrames[id] = $0
+      }
+    #else
+      return button
+    #endif
+  }
+}
+
 private struct ScrollBar: View {
   @ObservedObject var model: ScrollOverlay
   @ObservedObject var autoScroll: AutoScroll
@@ -333,7 +351,7 @@ private struct ScrollBar: View {
             } label: {
               Label(tr("自动向上"), systemImage: "arrow.up").fixedSize().frame(minWidth: 70)
             }
-            .accessibilityIdentifier("scroll.up")
+            .scrollButton("scroll.up", in: model)
             .help(tr("从下往上截取聊天记录"))
             Button {
               autoScroll.toggle(.down)
@@ -341,7 +359,7 @@ private struct ScrollBar: View {
               Label(tr("自动向下"), systemImage: "arrow.down").fixedSize().frame(minWidth: 70)
             }
             .primaryAction()
-            .accessibilityIdentifier("scroll.down")
+            .scrollButton("scroll.down", in: model)
             .help(tr("自动向下滚动"))
           }
           .fixedSize()
@@ -353,7 +371,7 @@ private struct ScrollBar: View {
             Label(item.title, systemImage: item.symbol).fixedSize().frame(minWidth: 76)
           }
           .fixedSize()
-          .accessibilityIdentifier("scroll.action")
+          .scrollButton("scroll.action", in: model)
           .help(actionLabel)
           .accessibilityLabel(actionLabel)
         }
@@ -367,6 +385,7 @@ private struct ScrollBar: View {
         }
       }
     }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
+      .coordinateSpace(name: "scrollBar")
       .floatingControls(radius: 22)
   }
 }

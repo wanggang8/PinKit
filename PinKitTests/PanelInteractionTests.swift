@@ -131,23 +131,15 @@ extension XCTestCase {
     }
   }
 
-  private func clickScrollButton(_ identifier: String, in window: NSWindow) throws {
-    func find(_ node: Any) -> CGRect? {
-      guard let element = node as? NSAccessibilityProtocol else { return nil }
-      if element.accessibilityIdentifier() == identifier {
-        return element.accessibilityFrame()
-      }
-      for child in element.accessibilityChildren() ?? [] {
-        if let frame = find(child) { return frame }
-      }
-      return nil
-    }
+  private func clickScrollButton(_ id: String, on overlay: ScrollOverlay, in window: NSWindow)
+    throws
+  {
     let root = try XCTUnwrap(window.contentView)
     root.layoutSubtreeIfNeeded()
-    let frame = try XCTUnwrap(find(root), "Missing button: " + identifier)
-    let center = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
-    XCTAssertTrue(root.bounds.contains(center))
-    try click(window, at: center)
+    let frame = try XCTUnwrap(overlay.buttonFrames[id], "Missing button: " + id)
+    XCTAssertFalse(frame.isEmpty)
+    XCTAssertTrue(root.bounds.contains(frame), "Button outside toolbar: " + id)
+    try click(window, at: CGPoint(x: frame.midX, y: root.bounds.height - frame.midY))
   }
 
   func testScrollBarStartsPausesAndPreservesManualModeWithoutPermission() async throws {
@@ -165,42 +157,46 @@ extension XCTestCase {
     }
     let controls = try XCTUnwrap(
       NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
-    let frame = try testFrame(width: 400, height: 640)
+    let frame = try testFrame(width: 1701, height: 649)
     let progress = ScrollStitcher.Progress(
-      width: 400, height: 640, preview: frame.image, status: .ready)
+      width: 1701, height: 649, preview: frame.image, status: .ready)
     model.update(progress)
     auto.update(.ready, height: progress.height, receivedAt: .now)
     controls.appearance = NSAppearance(named: .aqua)
     try await attach(controls, "Scroll-Ready")
+    LanguageSettings.shared.apply(.english)
+    try await attach(controls, "Scroll-ReadyEN")
+    LanguageSettings.shared.apply(.chinese)
+    try await waitUntil { model.buttonFrames["scroll.down"] != nil }
     XCTAssertTrue(events.isEmpty)
-    try clickScrollButton("scroll.down", in: controls)
+    try clickScrollButton("scroll.down", on: model, in: controls)
     try await waitUntil { events == [.down] }
     try await attach(controls, "Scroll-Running")
-    try clickScrollButton("scroll.action", in: controls)
+    try clickScrollButton("scroll.action", on: model, in: controls)
     try await waitUntil { auto.state == .paused }
     try await attach(controls, "Scroll-Paused")
     LanguageSettings.shared.apply(.english)
     controls.appearance = NSAppearance(named: .darkAqua)
     try await attach(controls, "Scroll-ChooseEN")
-    try clickScrollButton("scroll.up", in: controls)
+    try clickScrollButton("scroll.up", on: model, in: controls)
     try await waitUntil { events == [.down, .up] }
     auto.update(.up, height: 867, receivedAt: .now)
-    model.update(.init(width: 400, height: 867, preview: frame.image, status: .up))
+    model.update(.init(width: 1701, height: 867, preview: frame.image, status: .up))
     try await attach(controls, "Scroll-UpEN")
     auto.update(.reversed, height: 867, receivedAt: .now)
-    model.update(.init(width: 400, height: 867, preview: frame.image, status: .reversed))
+    model.update(.init(width: 1701, height: 867, preview: frame.image, status: .reversed))
     try await attach(controls, "Scroll-ReversedEN")
     XCTAssertEqual(auto.state, .paused)
     let before = events
-    try clickScrollButton("scroll.action", in: controls)
+    try clickScrollButton("scroll.action", on: model, in: controls)
     try await waitUntil { events == before + [.up] }
-    try clickScrollButton("scroll.action", in: controls)
+    try clickScrollButton("scroll.action", on: model, in: controls)
     try await waitUntil { auto.state == .paused }
     LanguageSettings.shared.apply(.chinese)
     controls.appearance = NSAppearance(named: .aqua)
     try await attach(controls, "Scroll-Reversed")
     auto.post = { _ in throw ScrollWheelError.permission }
-    try clickScrollButton("scroll.action", in: controls)
+    try clickScrollButton("scroll.action", on: model, in: controls)
     try await waitUntil { auto.state == .permission }
     try await attach(controls, "Scroll-Permission")
     controls.appearance = NSAppearance(named: .darkAqua)
@@ -631,7 +627,7 @@ extension PanelInteractionTests {
       NSApp.windows.first { $0.isVisible && $0.level == .pinKitCapture && $0.canBecomeKey })
     controls.appearance = NSAppearance(named: .aqua)
     try await attach(controls, "Scroll-JoinOffer")
-    try clickScrollButton("scroll.action", in: controls)
+    try clickScrollButton("scroll.action", on: overlay, in: controls)
     try await waitUntil { overlay.join != nil }
     try await attach(controls, "Scroll-Join-ZH")
     try key(kVK_Escape, "\u{1B}", in: controls)
