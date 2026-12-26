@@ -28,6 +28,9 @@ final class ScrollOverlay: ObservableObject {
   private let preview: NSPanel
   private let controls: ScrollControls
   private let picture = NSImageView()
+  private let viewport = CALayer()
+  private(set) var initialHeight = 0
+  private var growingUp = false
   private let seam = ScrollSeamView()
   @Published var join: ScrollJoin? {
     didSet {
@@ -76,8 +79,12 @@ final class ScrollOverlay: ObservableObject {
     outline.addSubview(seam)
     picture.imageScaling = .scaleProportionallyUpOrDown
     picture.wantsLayer = true
-    picture.layer?.borderWidth = 1
-    picture.layer?.borderColor = NSColor.white.cgColor
+    picture.layer?.cornerRadius = 7
+    picture.layer?.masksToBounds = true
+    viewport.borderWidth = 2
+    viewport.cornerRadius = 5
+    viewport.borderColor = NSColor.controlAccentColor.cgColor
+    picture.layer?.addSublayer(viewport)
     preview.contentView = picture
     controls.onDone = { [weak self] in
       guard let self else { return }
@@ -105,8 +112,8 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func show(autoScroll: AutoScroll = AutoScroll()) {
-    let width = min(536, screen.width)
-    let height: CGFloat = 66
+    let width = min(512, screen.width)
+    let height: CGFloat = 62
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
     let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
     let candidates = [
@@ -120,11 +127,10 @@ final class ScrollOverlay: ObservableObject {
     let fallback = CGPoint(
       x: pointer.x < screen.midX ? screen.maxX - width : screen.minX,
       y: pointer.y < screen.midY ? screen.maxY - height : screen.minY)
+    let available = candidates.filter { screen.contains(CGRect(origin: $0, size: size)) }
     let origin =
-      candidates.first {
-        let frame = CGRect(origin: $0, size: size)
-        return screen.contains(frame) && !frame.contains(pointer)
-      } ?? fallback
+      available.first { !CGRect(origin: $0, size: size).contains(pointer) }
+      ?? available.first ?? fallback
     let host = NSHostingView(
       rootView: ScrollBar(model: self, autoScroll: autoScroll).frame(width: width, height: height))
     host.sizingOptions = []
@@ -135,14 +141,21 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func update(_ value: ScrollStitcher.Progress) {
+    if progress == nil { initialHeight = value.height }
+    if value.status == .up || value.status == .down { growingUp = value.status == .up }
     progress = value
     let ratio = CGFloat(value.width) / CGFloat(value.height)
     let height = min(120 / ratio, screen.height * 0.6)
     let width = height * ratio
     let y = min(screen.maxY - height, max(screen.minY, area.maxY - height))
-    let xs = [area.maxX + 12, area.minX - width - 12, screen.maxX - width, screen.minX]
+    let x = min(screen.maxX - width, max(screen.minX, area.maxX - width))
+    let origins = [
+      CGPoint(x: area.maxX + 12, y: y), CGPoint(x: area.minX - width - 12, y: y),
+      CGPoint(x: x, y: area.maxY + 12), CGPoint(x: x, y: area.minY - height - 12),
+    ]
+    let size = CGSize(width: width, height: height)
     guard
-      let frame = xs.map({ CGRect(x: $0, y: y, width: width, height: height).integral })
+      let frame = origins.map({ CGRect(origin: $0, size: size).integral })
         .first(where: { screen.contains($0) && !$0.intersects(controls.frame) })
     else {
       preview.orderOut(nil)
@@ -150,6 +163,14 @@ final class ScrollOverlay: ObservableObject {
     }
     picture.image = NSImage(cgImage: value.preview, size: frame.size)
     preview.setFrame(frame, display: true)
+    let visible = frame.height * CGFloat(initialHeight) / CGFloat(value.height)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    viewport.isHidden = value.height == initialHeight
+    viewport.frame = CGRect(
+      x: 0, y: growingUp == picture.isFlipped ? 0 : frame.height - visible,
+      width: frame.width, height: visible)
+    CATransaction.commit()
     if !preview.isVisible { preview.order(.below, relativeTo: controls.windowNumber) }
   }
 
@@ -187,84 +208,136 @@ private struct ScrollBar: View {
     model.progress?.status == .tooFast && model.interruption == nil && !model.finishing
   }
 
-  private var autoAction: (title: String, label: String) {
-    if canAdjust { return (tr("手动补帧…"), tr("调整重叠并补帧")) }
-    return switch autoScroll.state {
-    case .permission: (tr("授权设置…"), PrivacyPane.appControl.name)
-    case .running: (tr("暂停"), tr("暂停自动滚动"))
-    case .paused, .stalled, .covered: (tr("继续"), tr("继续自动滚动"))
-    default: (tr("自动滚动"), tr("自动向下滚动"))
-    }
+  private var direction: ScrollDirection {
+    autoScroll.direction ?? autoScroll.requested
   }
 
-  private var message: String {
-    if model.finishing { return tr("正在拼接…") }
+  private var choosing: Bool {
+    autoScroll.direction == nil && model.progress?.status == .ready
+      && autoScroll.state != .running && autoScroll.state != .permission
+  }
+
+  private var status: (symbol: String, title: String) {
+    if model.finishing { return ("photo.stack", tr("正在拼接…")) }
     if let interruption = model.interruption {
       switch interruption as? ScrollTargetError {
-      case .changed: return tr("窗口已移动或被遮挡，可保留已截内容")
-      case .switched: return tr("已切换应用，可保留已截内容")
-      default: return tr("截图中断，可保留已截内容")
+      case .changed: return ("macwindow", tr("窗口已移动或被遮挡，可保留已截内容"))
+      case .switched: return ("macwindow", tr("已切换应用，可保留已截内容"))
+      default: return ("exclamationmark.circle", tr("截图中断，可保留已截内容"))
       }
     }
     switch autoScroll.state {
-    case .running: return tr("正在向下滚动…")
-    case .paused: return tr("已暂停，可手动滚动")
-    case .stalled: return tr("没有新内容，可继续或完成")
-    case .permission:
-      if settingsUnavailable { return tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.appControl.name) }
-      return tr("未获自动滚动权限，可手动滚动")
-    case .covered: return tr("请移开工具栏，再点继续")
-    case .blocked: return tr("无法自动滚动，请手动滚动")
+    case .running:
+      return direction == .up
+        ? ("arrow.up", tr("正在向上滚动…")) : ("arrow.down", tr("正在向下滚动…"))
+    case .permission: return ("lock", tr("自动滚动暂不可用"))
+    case .covered: return ("hand.draw", tr("请移开工具栏，再点继续"))
+    case .blocked: return ("hand.raised", tr("无法自动滚动，请手动滚动"))
+    case .stalled: return ("pause", autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或完成"))
     default: break
     }
+    if autoScroll.state == .paused && model.progress?.status != .reversed {
+      return ("pause", tr("已暂停，可手动滚动"))
+    }
     switch model.progress?.status {
-    case nil: return tr("正在准备滚动截图…")
-    case .ready: return tr("在选区内向上或向下滚动")
-    case .down: return tr("继续向下滚动")
-    case .up: return tr("继续向上滚动")
-    case .tooFast: return tr("未接上，请往回滚一点")
-    case .reversed: return tr("请沿原方向继续滚动")
-    case .limit: return tr("已达上限，可保留已截内容")
+    case nil: return ("viewfinder", tr("正在准备滚动截图…"))
+    case .ready: return ("scroll", tr("可在框内手动滚动"))
+    case .down: return ("arrow.down", tr("继续向下滚动"))
+    case .up: return ("arrow.up", tr("继续向上滚动"))
+    case .tooFast: return ("square.stack", tr("未接上，请往回滚一点"))
+    case .reversed: return ("pause", tr("画面回退，已暂停拼接"))
+    case .limit: return ("checkmark", tr("已达上限，可保留已截内容"))
     }
   }
+
+  private var detail: String {
+    if autoScroll.state == .permission, model.interruption == nil {
+      if settingsUnavailable { return tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.appControl.name) }
+      return tr("已授权请重开拾屏，也可手动滚动")
+    }
+    if autoScroll.state == .stalled && autoScroll.direction == nil { return tr("请在框内试滚，或换个方向") }
+    guard let p = model.progress else { return "" }
+    let size = "\(p.width) × \(p.height) px"
+    let added = p.height - model.initialHeight
+    return added > 0 ? size + "   ·   " + tr("新增 %d px", added) : size
+  }
+
+  private var action: (symbol: String, title: String) {
+    if canAdjust { return ("slider.horizontal.3", tr("手动补帧…")) }
+    if choosing { return ("arrow.down", tr("自动向下")) }
+    switch autoScroll.state {
+    case .running: return ("pause.fill", tr("暂停"))
+    case .permission: return ("gearshape", tr("授权设置…"))
+    case .paused, .stalled, .covered:
+      return direction == .up
+        ? ("arrow.up", tr("继续向上")) : ("arrow.down", tr("继续向下"))
+    default:
+      return direction == .up
+        ? ("arrow.up", tr("自动向上")) : ("arrow.down", tr("自动向下"))
+    }
+  }
+
+  private func performAction() {
+    if choosing {
+      autoScroll.toggle(.down)
+    } else if canAdjust {
+      model.onAdjust()
+    } else if autoScroll.state == .permission {
+      settingsUnavailable = !PrivacyPane.appControl.open()
+    } else {
+      autoScroll.toggle()
+    }
+  }
+
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 8) {
       Image(systemName: "line.3.horizontal")
-        .foregroundStyle(.primary).frame(width: 20, height: 36)
+        .foregroundStyle(Color.supportingText).frame(width: 18, height: 36)
         .overlay { ScrollGrip() }.help(tr("拖动工具栏"))
       if let join = Binding($model.join) {
         ScrollJoinControls(join: join, cancel: { model.join = nil }, apply: model.onApply)
       } else {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(message).fontWeight(.medium).lineLimit(2)
-          if let p = model.progress {
-            HStack(spacing: 4) {
-              if p.status == .up || p.status == .down {
-                Image(systemName: p.status == .up ? "arrow.up" : "arrow.down")
-              }
-              Text(verbatim: "\(p.width) × \(p.height) px")
-            }.font(.caption.monospacedDigit())
+        let info = status
+        HStack(spacing: 8) {
+          Image(systemName: info.symbol)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(autoScroll.state == .running ? Color.accentColor : .primary)
+            .frame(width: 20)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(info.title).font(.body.weight(.medium)).lineLimit(2)
+            if !detail.isEmpty {
+              Text(verbatim: detail).monospacedDigit().font(.system(size: 12))
+                .foregroundStyle(Color.supportingText).lineLimit(2)
+            }
           }
         }
-        Spacer(minLength: 0)
-        Button {
-          if canAdjust {
-            model.onAdjust()
-          } else if autoScroll.state == .permission {
-            settingsUnavailable = !PrivacyPane.appControl.open()
-          } else {
-            autoScroll.toggle()
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if !model.finishing && model.interruption == nil {
+          if choosing && autoScroll.state.canToggle {
+            Button {
+              autoScroll.toggle(.up)
+            } label: {
+              Label(tr("自动向上"), systemImage: "arrow.up")
+            }
+            .help(tr("从下往上截取聊天记录"))
           }
-        } label: {
-          Text(autoAction.title).frame(minWidth: 72)
+          if canAdjust || autoScroll.state.canToggle {
+            let item = action
+            Button(action: performAction) {
+              Label(item.title, systemImage: item.symbol).frame(minWidth: 72)
+            }
+            .help(canAdjust ? tr("调整重叠并补帧") : item.title)
+            .accessibilityLabel(canAdjust ? tr("调整重叠并补帧") : item.title)
+          }
         }
-        .accessibilityLabel(autoAction.label).help(autoAction.label)
-        .disabled(!canAdjust && !autoScroll.state.canToggle)
+        Divider().frame(height: 20)
         Button(tr("取消"), action: model.onCancel).help(tr("取消截图"))
         Button(tr("完成"), action: model.onDone).primaryAction()
           .disabled(!model.hasFrame || model.finishing)
       }
-    }.padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
       .floatingControls(radius: 22)
   }
 }

@@ -1,5 +1,12 @@
 # 更新记录 · Changelog
 
+## 0.4.5 · 未发布 / Unreleased
+
+- 长截图可自动向上或向下滚动。画面轻微回弹时继续拼接，明显回退时保留进度并暂停，可沿原方向继续。
+- 工具栏显示新增高度，标记当前截取位置。刚授权后仍无法自动滚动时，提示重开拾屏。
+- Scroll up through chat history or down a page. Minor rebounds no longer end automatic capture. Larger reversals pause the capture so you can resume in the original direction.
+- The toolbar shows the added height, and the preview marks the current viewport. If a new grant has not taken effect, PinKit suggests reopening the app.
+
 ## [0.4.4](https://github.com/wanggang8/PinKit/releases/tag/v0.4.4) · 正式版 / Release
 
 - 安装和更新请从 GitHub 的 Latest 下载。主程序和识字程序沿用固定发布证书，常规构建不再提供临时签名安装包。

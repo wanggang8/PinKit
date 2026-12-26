@@ -52,14 +52,14 @@ Open History, Pick Color, Format JSON or Settings from More Actions in the captu
 ## Capture a scrolling page
 
 1. Bring the window to the front. Press **⇧⌘2**, select content inside that window, and click **Scrolling Capture** in the toolbar. You can also choose **Scrolling Capture** from the menu bar before selecting the area.
-2. For automatic capture, click **Auto Scroll**. PinKit scrolls down at the center of the selection. Click **Pause** to take over manually. When the page stops growing, PinKit stops scrolling and keeps the preview. Click **Resume** after more content loads.
-3. For manual capture, scroll up or down inside the selection. The first movement sets the direction. If the preview stops growing, scroll back a little to restore the overlap.
+2. Choose **Scroll Up** to capture older messages or **Scroll Down** to continue down a page. PinKit waits for movement to settle before joining each step. The toolbar shows the image size and how many pixels have been added.
+3. You can also scroll manually in the selection. The first successful join locks the direction. **Pause** keeps the current image. If the page moves back, return to the overlap and resume in the same direction. If the page stops growing, you can wait for new content or choose **Done**.
 4. If the preview stops growing, scroll back until the two frames overlap. If they still do not match, click **Align**. Move the slider until the edges match across the dashed line. Use the stepper to adjust one pixel at a time. You can switch direction before the first join. Choose **Join** to add the frame or **Back** to discard the adjustment. Missing content cannot be reconstructed.
 5. Click **Done** to review and annotate the image. Scroll or use Page Up and Page Down. Home and End jump to the top and bottom.
 
 Click **Cancel** to discard the capture. During capture, Return and Esc may act on the original window while it has focus.
 
-Auto Scroll needs permission to send scroll events. If you see **Settings…**, you can keep scrolling manually with only Screen Recording access. Opening Settings interrupts capture. Save any content you want to keep first.
+Auto Scroll needs permission to send scroll events. If you just granted access, save temporary work, quit PinKit and reopen it. If you see **Settings…**, you can keep scrolling manually with only Screen Recording access. Opening Settings interrupts capture. Save any content you want to keep first.
 
 Select vertical content on one display. Avoid fixed headers, animations, and repeating patterns. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 total pixels, PinKit stops adding content and keeps the current image.
 

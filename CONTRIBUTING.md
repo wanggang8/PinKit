@@ -31,6 +31,8 @@ The core suite runs on macOS 15 with Xcode 26.3 and on macOS 26. The macOS 15 ru
 
 The macOS 26.2 SDK in Xcode 26.3 uses `PinKit/AppIcon.icns` because its asset compiler crashes on the Icon Composer source on macOS 15. Other SDKs compile `PinKit/AppIcon.icon` and generate both icon formats. When changing the icon, refresh the checked-in file from `Contents/Resources/AppIcon.icns` of a fresh build with the newer SDK.
 
+For an isolated toolbar check, use **Actions → Scrolling capture UI → Run workflow**. The tests click controls on synthetic windows. Only the toolbar PNGs are retained for one day. This workflow has no installer or release step.
+
 ## 发布 · Releases
 
 `main`、拉取请求和未指定标签的手动运行只做构建与验证，不生成或上传安装包。只有匹配应用版本的发布标签和该标签的发布重试可以生成 DMG。主程序和识字程序都必须通过固定证书校验。通过后自动发布并标为 Latest。不要提交密钥、历史数据库、个人截图、构建目录或安装包。

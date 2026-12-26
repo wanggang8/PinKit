@@ -56,11 +56,10 @@ struct ScrollTarget: Equatable {
 }
 
 private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
-  let (frames, input) = AsyncThrowingStream<(CGImage, ContinuousClock.Instant), Error>.makeStream(
-    bufferingPolicy: .bufferingNewest(1))
+  let buffer = ScrollFrameBuffer()
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
-    input.finish(throwing: error)
+    buffer.input.finish(throwing: error)
   }
 
   func stream(
@@ -72,17 +71,17 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate {
         as? [[SCStreamFrameInfo: Any]],
       let code = attachments.first?[.status] as? Int,
       SCFrameStatus(rawValue: code) == .complete,
-      let buffer = sample.imageBuffer
+      let pixelBuffer = sample.imageBuffer
     else { return }
     let receivedAt = ContinuousClock.now
     var image: CGImage?
-    guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr,
+    guard VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image) == noErr,
       let image
     else {
-      input.finish(throwing: CaptureError.render)
+      buffer.input.finish(throwing: CaptureError.render)
       return
     }
-    input.yield((image, receivedAt))
+    buffer.submit(image, receivedAt: receivedAt)
   }
 }
 
@@ -149,10 +148,10 @@ final class ScrollCapture {
     }
     if let target, target.application != .current {
       let distance = min(240, area.height / 3)
-      autoScroll.post = { [weak self] in
+      autoScroll.post = { [weak self] direction in
         guard let self else { throw CancellationError() }
         guard !self.overlay.controlsCoverCenter else { throw ScrollWheelError.covered }
-        try ScrollWheel.post(to: target, at: self.center, distance: distance)
+        try ScrollWheel.post(to: target, at: self.center, distance: distance, direction: direction)
       }
       autoScroll.onInterrupt = { [weak self] in self?.interrupt($0) }
     }
@@ -170,7 +169,7 @@ final class ScrollCapture {
           overlay.join = nil
           overlay.update(progress)
           autoScroll.update(progress.status, height: progress.height, receivedAt: .now)
-          if progress.status == .limit { feed.input.finish() }
+          if progress.status == .limit { feed.buffer.input.finish() }
         } else {
           let candidate = await stitcher.adjustment()
           try Task.checkCancellation()
@@ -239,7 +238,7 @@ final class ScrollCapture {
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 15)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: ScrollFrameBuffer.framesPerSecond)
         config.queueDepth = 3
         let stream = SCStream(filter: filter, configuration: config, delegate: feed)
         try stream.addStreamOutput(
@@ -251,13 +250,19 @@ final class ScrollCapture {
             adjustmentTask?.cancel()
             overlay.join = nil
           }
-          for try await (image, receivedAt) in feed.frames {
+          for try await _ in feed.buffer.updates {
+            guard
+              let (image, receivedAt) = try await feed.buffer.take(after: autoScroll.stepToSettle)
+            else { continue }
             try checkFocus()
             guard image.width == Int(rect.width), image.height == Int(rect.height) else {
               throw CaptureError.displayChanged
             }
             guard adjustmentTask == nil, overlay.join == nil else { continue }
-            if let progress = try await stitcher.append(image) {
+            let automatic = autoScroll.lastPost.flatMap {
+              receivedAt > $0 ? autoScroll.requested : nil
+            }
+            if let progress = try await stitcher.append(image, automatic: automatic) {
               try Task.checkCancellation()
               overlay.update(progress)
               autoScroll.update(progress.status, height: progress.height, receivedAt: receivedAt)
@@ -286,7 +291,7 @@ final class ScrollCapture {
     if !overlay.hasFrame {
       onFinish(.failure(error))
     } else {
-      feed.input.finish(throwing: error)
+      feed.buffer.input.finish(throwing: error)
     }
   }
 
@@ -296,7 +301,7 @@ final class ScrollCapture {
     }
     autoScroll.end()
     overlay.finishing = true
-    feed.input.finish()
+    feed.buffer.input.finish()
     let capture = task
     task = Task {
       await capture?.value
@@ -315,7 +320,7 @@ final class ScrollCapture {
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     onFinish = { _ in }
     task?.cancel()
-    feed.input.finish()
+    feed.buffer.input.finish()
     overlay.close()
   }
 }

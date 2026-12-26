@@ -1,6 +1,11 @@
 import Combine
 import Foundation
 
+enum ScrollDirection: Int, Sendable {
+  case up = -1
+  case down = 1
+}
+
 @MainActor
 final class AutoScroll: ObservableObject {
   enum State {
@@ -10,10 +15,14 @@ final class AutoScroll: ObservableObject {
   }
 
   @Published private(set) var state = State.unavailable
-  var post: (() throws -> Void)?
+  private(set) var direction: ScrollDirection?
+  private(set) var requested: ScrollDirection = .down
+  private(set) var lastPost: ContinuousClock.Instant?
+  private var waitingForMotion = false
+  var stepToSettle: ContinuousClock.Instant? { waitingForMotion ? lastPost : nil }
+  var post: ((ScrollDirection) throws -> Void)?
   var onInterrupt: (Error) -> Void = { _ in }
   private var height = 0
-  private var lastPost: ContinuousClock.Instant?
   private var pending: Task<Void, Never>?
   private let settle: Duration
   private let timeout: Duration
@@ -30,12 +39,18 @@ final class AutoScroll: ObservableObject {
     switch status {
     case .limit:
       end()
-    case .up, .tooFast, .reversed:
+    case .tooFast:
       stop(.unavailable)
-    case .ready, .down:
+    case .reversed:
+      stop(.paused)
+    case .ready, .down, .up:
+      if status != .ready { direction = status == .up ? .up : .down }
       if state == .running {
-        if grew, status == .down, let lastPost, receivedAt > lastPost {
-          schedule(after: settle)
+        if let direction, direction != requested {
+          stop(.paused)
+        } else if grew, status != .ready, let lastPost, receivedAt > lastPost {
+          waitingForMotion = false
+          schedule(after: max(.zero, ContinuousClock.now.duration(to: receivedAt + settle)))
         }
       } else if state != .manual && (grew || state == .unavailable) {
         state = .manual
@@ -43,11 +58,13 @@ final class AutoScroll: ObservableObject {
     }
   }
 
-  func toggle() {
+  func toggle(_ choice: ScrollDirection? = nil) {
     guard state.canToggle else { return }
     if state == .running {
       stop(.paused)
     } else {
+      if let direction, let choice, choice != direction { return }
+      requested = direction ?? choice ?? requested
       state = .running
       schedule(after: .zero)
     }
@@ -60,6 +77,7 @@ final class AutoScroll: ObservableObject {
     pending?.cancel()
     pending = nil
     lastPost = nil
+    waitingForMotion = false
     state = reason
   }
 
@@ -70,8 +88,10 @@ final class AutoScroll: ObservableObject {
       do {
         try await Task.sleep(for: delay)
         try Task.checkCancellation()
+        guard let direction = self?.requested else { return }
+        self?.waitingForMotion = true
         self?.lastPost = .now
-        try self?.post?()
+        try self?.post?(direction)
         try await Task.sleep(for: timeout)
         try Task.checkCancellation()
         self?.stop(.stalled)

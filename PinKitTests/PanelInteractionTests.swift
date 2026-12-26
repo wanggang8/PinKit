@@ -132,11 +132,12 @@ extension XCTestCase {
   }
 
   func testScrollBarStartsPausesAndPreservesManualModeWithoutPermission() async throws {
+    LanguageSettings.shared.apply(.chinese)
     let screen = try XCTUnwrap(NSScreen.main).visibleFrame
     let model = ScrollOverlay(area: screen.insetBy(dx: 240, dy: 160), screen: screen)
     let auto = AutoScroll(timeout: .seconds(5))
-    var events = 0
-    auto.post = { events += 1 }
+    var events: [ScrollDirection] = []
+    auto.post = { events.append($0) }
     model.show(autoScroll: auto)
     defer {
       auto.end()
@@ -153,23 +154,43 @@ extension XCTestCase {
     auto.update(.ready, height: progress.height, receivedAt: .now)
     controls.appearance = NSAppearance(named: .aqua)
     try await attach(controls, "Scroll-Ready")
-    XCTAssertEqual(events, 0)
+    XCTAssertTrue(events.isEmpty)
     try click(controls, at: point)
-    try await waitUntil { events == 1 }
+    try await waitUntil { events == [.down] }
     try await attach(controls, "Scroll-Running")
     try click(controls, at: point)
     try await waitUntil { auto.state == .paused }
     try await attach(controls, "Scroll-Paused")
-    auto.post = { throw ScrollWheelError.permission }
+    LanguageSettings.shared.apply(.english)
+    controls.appearance = NSAppearance(named: .darkAqua)
+    try await attach(controls, "Scroll-ChooseEN")
+    try click(controls, at: CGPoint(x: point.x - 96, y: point.y))
+    try await waitUntil { events == [.down, .up] }
+    auto.update(.up, height: 867, receivedAt: .now)
+    model.update(.init(width: 400, height: 867, preview: frame.image, status: .up))
+    try await attach(controls, "Scroll-UpEN")
+    auto.update(.reversed, height: 867, receivedAt: .now)
+    model.update(.init(width: 400, height: 867, preview: frame.image, status: .reversed))
+    try await attach(controls, "Scroll-ReversedEN")
+    XCTAssertEqual(auto.state, .paused)
+    let before = events
+    try click(controls, at: point)
+    try await waitUntil { events == before + [.up] }
+    try click(controls, at: point)
+    try await waitUntil { auto.state == .paused }
+    LanguageSettings.shared.apply(.chinese)
+    controls.appearance = NSAppearance(named: .aqua)
+    try await attach(controls, "Scroll-Reversed")
+    auto.post = { _ in throw ScrollWheelError.permission }
     try click(controls, at: point)
     try await waitUntil { auto.state == .permission }
     try await attach(controls, "Scroll-Permission")
     controls.appearance = NSAppearance(named: .darkAqua)
     LanguageSettings.shared.apply(.english)
     try await attach(controls, "Scroll-PermissionEN")
-    auto.update(.down, height: 730, receivedAt: .now)
+    auto.update(.up, height: 1090, receivedAt: .now)
     XCTAssertEqual(auto.state, .manual)
-    XCTAssertEqual(events, 1)
+    XCTAssertEqual(events, before + [.up])
     XCTAssertNil(model.interruption)
     XCTAssertTrue(model.hasFrame)
   }

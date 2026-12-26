@@ -39,16 +39,18 @@ actor ScrollStitcher {
   func accept(_ join: ScrollJoin) throws -> Progress {
     guard rejected === join.frame, status == .tooFast,
       join.range.contains(join.overlap), direction == 0 || (direction < 0) == join.upward,
-      let result = try append(join.frame, correction: join)
+      let result = try append(join.frame, correction: join, automatic: nil)
     else { throw CaptureError.render }
     return result
   }
 
-  func append(_ frame: CGImage) throws -> Progress? {
-    try append(frame, correction: nil)
+  func append(_ frame: CGImage, automatic: ScrollDirection? = nil) throws -> Progress? {
+    try append(frame, correction: nil, automatic: automatic)
   }
 
-  private func append(_ frame: CGImage, correction: ScrollJoin?) throws -> Progress? {
+  private func append(_ frame: CGImage, correction: ScrollJoin?, automatic: ScrollDirection?) throws
+    -> Progress?
+  {
     try Task.checkCancellation()
     let w = frame.width
     let h = frame.height
@@ -93,7 +95,10 @@ actor ScrollStitcher {
         return nil
       }
       let shift = move.delta
-      if direction != 0 && direction != shift.signum() {
+      let expected = direction == 0 ? (automatic?.rawValue ?? 0) : direction
+      if expected != 0 && expected != shift.signum() {
+        // Ignore a late sub-point correction without moving the accepted seam.
+        if automatic != nil, abs(shift) <= 2 { return nil }
         return status == .reversed ? nil : progress(.reversed)
       }
       count = abs(shift)

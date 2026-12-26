@@ -27,6 +27,75 @@ private func pixels(_ image: CGImage) throws -> Data {
 }
 
 @MainActor final class StitchingTests: XCTestCase {
+  func testWheelStepKeepsTheSettledFrameInsteadOfAnOvershoot() async throws {
+    let image = try page(width: 1701, height: 1200)
+    let s = ScrollStitcher()
+    let buffer = ScrollFrameBuffer()
+    let start = try crop(image, from: 0, height: 649)
+    let overshoot = try crop(image, from: 218, height: 649)
+    let settled = try crop(image, from: 216, height: 649)
+    _ = try await s.append(start)
+    let post = ContinuousClock.now
+    buffer.submit(overshoot, receivedAt: .now)
+    let next = Task { try await buffer.take(after: post) }
+    await Task.yield()
+    buffer.submit(settled, receivedAt: .now)
+    let sample = try await next.value
+    let accepted = try await s.append(XCTUnwrap(sample).image, automatic: .down)
+    XCTAssertEqual(accepted?.height, 865)
+    let duplicate = try await buffer.take(after: nil)
+    XCTAssertNil(duplicate)
+    let result = try await s.finish()
+    XCTAssertEqual(try pixels(result), try pixels(crop(image, from: 0, height: 865)))
+  }
+
+  func testSmallReboundsNeverCancelTheNextWheelStepOrDuplicatePixels() async throws {
+    let image = try page(width: 1701, height: 1085)
+    for direction in [ScrollDirection.down, .up] {
+      let auto = AutoScroll(settle: .milliseconds(100))
+      defer { auto.end() }
+      var commands: [ScrollDirection] = []
+      auto.post = { commands.append($0) }
+      let stitcher = ScrollStitcher()
+      func frame(_ offset: Int) throws -> CGImage {
+        try crop(image, from: direction == .down ? offset : 436 - offset, height: 649)
+      }
+      _ = try await stitcher.append(frame(0))
+      auto.update(.ready, height: 649, receivedAt: .now)
+      auto.toggle(direction)
+      try await waitUntil { commands.count == 1 }
+      let first = try await stitcher.append(frame(218), automatic: direction)
+      let p = try XCTUnwrap(first)
+      XCTAssertEqual(p.height, 867)
+      auto.update(p.status, height: p.height, receivedAt: .now)
+      for offset in [217, 216, 218] {
+        let bounce = try await stitcher.append(frame(offset), automatic: direction)
+        XCTAssertNil(bounce)
+      }
+      try await waitUntil { commands.count == 2 }
+      XCTAssertEqual(commands, [direction, direction])
+      let last = try await stitcher.append(frame(436), automatic: direction)
+      XCTAssertEqual(last?.height, image.height)
+      let result = try await stitcher.finish()
+      XCTAssertEqual(try pixels(result), try pixels(image))
+    }
+  }
+
+  func testRealOppositeMotionDoesNotGetAppendedOrPickInitialDirection() async throws {
+    let image = try page()
+    let s = ScrollStitcher()
+    _ = try await s.append(crop(image, from: 120))
+    let opposite = try await s.append(crop(image, from: 60), automatic: .down)
+    XCTAssertEqual(opposite?.status, .reversed)
+    XCTAssertEqual(opposite?.height, 400)
+    let down = try await s.append(crop(image, from: 240), automatic: .down)
+    XCTAssertEqual(down?.status, .down)
+    let manual = try await s.append(crop(image, from: 239))
+    XCTAssertEqual(manual?.status, .reversed)
+    let result = try await s.finish()
+    XCTAssertEqual(try pixels(result), try pixels(crop(image, from: 120, height: 520)))
+  }
+
   func testBothDirectionsPreserveEveryPixelAndIgnoreIdleFrames() async throws {
     let image = try page()
     let offsets = [0, 42, 141, 301, 490, 650, 800]
