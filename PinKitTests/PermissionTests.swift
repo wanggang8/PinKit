@@ -61,8 +61,9 @@ extension PermissionTests {
 
 extension PermissionTests {
   func testScreenAndAppControlHaveSeparateSettingsDestinations() {
-    XCTAssertEqual(PrivacyPane.screen.url.query, "Privacy_ScreenCapture")
-    XCTAssertEqual(PrivacyPane.appControl.url.query, "Privacy_Accessibility")
+    let security = "x-apple.systempreferences:com.apple.preference.security?"
+    XCTAssertEqual(PrivacyPane.screen.url.absoluteString, security + "Privacy_ScreenCapture")
+    XCTAssertEqual(PrivacyPane.appControl.url.absoluteString, security + "Privacy_Accessibility")
     if #available(macOS 27.3, *) {
       XCTAssertEqual(PrivacyPane.appControl.name, tr("系统与App保护覆盖"))
       XCTAssertEqual(PrivacyPane.screen.name, tr("录屏与系统录音"))

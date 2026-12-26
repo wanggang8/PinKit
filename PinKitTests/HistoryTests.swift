@@ -347,15 +347,18 @@ extension HistoryTests {
       return nil
     }
     let root = try XCTUnwrap(window.contentView)
+    let index = try XCTUnwrap(HistoryFilter.allCases.firstIndex(of: .text))
+    window.orderFront(nil)
     window.model.filter = .text
     for (language, title) in [(AppLanguage.english, "Text"), (.chinese, "文本")] {
       LanguageSettings.shared.apply(language)
       window.model.step(1)
-      root.layoutSubtreeIfNeeded()
-      let control = try XCTUnwrap(picker(in: root))
-      let index = try XCTUnwrap(HistoryFilter.allCases.firstIndex(of: .text))
-      XCTAssertEqual(control.selectedSegment, index)
-      XCTAssertEqual(control.label(forSegment: index), title)
+      try await waitUntil {
+        root.layoutSubtreeIfNeeded()
+        guard let control = picker(in: root), control.segmentCount > index else { return false }
+        return control.selectedSegment == index && control.label(forSegment: index) == title
+      }
+      XCTAssertEqual(window.model.filter, .text)
     }
   }
 

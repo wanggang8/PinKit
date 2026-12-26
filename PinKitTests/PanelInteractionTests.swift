@@ -4,6 +4,19 @@ import XCTest
 
 @testable import PinKit
 
+@MainActor
+extension XCTestCase {
+  func waitUntil(
+    _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    XCTAssertTrue(condition(), file: file, line: line)
+  }
+}
+
 @MainActor final class PanelInteractionTests: XCTestCase {
   private func withPreferences(_ run: @MainActor (Preferences, TestBoard) async throws -> Void)
     async throws
@@ -44,16 +57,6 @@ import XCTest
           context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
       NSApp.postEvent(event, atStart: false)
     }
-  }
-
-  private func waitUntil(
-    _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
-  ) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(25))
-    }
-    XCTAssertTrue(condition(), file: file, line: line)
   }
 
   func testHistoryClearCancelAndConfirm() async throws {
