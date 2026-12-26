@@ -128,15 +128,18 @@ final class ScrollCapture {
   private let center: CGPoint
   private let feed = ScrollFrames()
   private let stitcher = ScrollStitcher()
-  private let autoScroll = AutoScroll()
+  private let autoScroll: AutoScroll
   private let overlay: ScrollOverlay
   var progress: ScrollStitcher.Progress? { overlay.progress }
   private var task: Task<Void, Never>?
   private var adjustmentTask: Task<Void, Never>?
   var onFinish: (Result<CGImage, Error>?) -> Void = { _ in }
 
-  init(area: CGRect, screen: CGRect, target: ScrollTarget? = nil) {
+  init(
+    area: CGRect, screen: CGRect, target: ScrollTarget? = nil, autoScroll: AutoScroll = AutoScroll()
+  ) {
     self.target = target
+    self.autoScroll = autoScroll
     center = CGPoint(x: area.midX, y: area.midY)
     overlay = ScrollOverlay(area: area, screen: screen)
     overlay.onAdjust = { [weak self] in self?.adjust() }

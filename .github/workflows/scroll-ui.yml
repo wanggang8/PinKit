@@ -29,6 +29,7 @@ jobs:
           xcodebuild -project PinKit.xcodeproj -scheme PinKit -configuration Debug \
             -destination "platform=macOS,arch=$(uname -m)" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/scroll.xcresult" \
+            -only-testing:PinKitTests/ScrollCaptureTests/testLiveWindowSettlesEachAutomaticStepAndStopsAtEnd \
             -only-testing:PinKitTests/PanelInteractionTests/testScrollBarStartsPausesAndPreservesManualModeWithoutPermission \
             -only-testing:PinKitTests/PanelInteractionTests/testManualAlignmentControlsAndKeyboard test
       - name: Export only the synthetic toolbar images

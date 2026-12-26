@@ -196,6 +196,72 @@ private func pixels(_ image: CGImage) throws -> Data {
 }
 
 @MainActor final class ScrollCaptureTests: XCTestCase {
+  func testLiveWindowSettlesEachAutomaticStepAndStopsAtEnd() async throws {
+    guard #available(macOS 14.4, *) else { throw XCTSkip("Requires current-process capture") }
+    let screen = try XCTUnwrap(NSScreen.main)
+    let size = CGSize(width: 350, height: 240)
+    let width = Int(size.width * screen.backingScaleFactor)
+    let height = Int(size.height * screen.backingScaleFactor)
+    let source = try page(width: width, height: height * 2)
+    let window = NSWindow(
+      contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.hasShadow = false
+    let picture = NSImageView(frame: CGRect(origin: .zero, size: size))
+    window.contentView = picture
+    window.center()
+    func show(_ y: Int) throws {
+      picture.image = NSImage(cgImage: try crop(source, from: y, height: height), size: size)
+      window.displayIfNeeded()
+    }
+    try show(0)
+    window.orderFront(nil)
+    let auto = AutoScroll()
+    let session = ScrollCapture(area: window.frame, screen: screen.visibleFrame, autoScroll: auto)
+    defer {
+      session.close()
+      window.close()
+    }
+    var steps = 0
+    auto.post = { direction in
+      XCTAssertEqual(direction, .down)
+      steps += 1
+      if steps == 1 {
+        try show(height / 2 + 2)
+      } else if steps == 2 {
+        try show(height)
+      }
+    }
+    let finished = expectation(description: "The two viewports form one image")
+    session.onFinish = { result in
+      defer { finished.fulfill() }
+      guard case .success(let image) = result else { return XCTFail("Missing stitched image") }
+      XCTAssertEqual(image.width, width)
+      XCTAssertEqual(image.height, height * 2)
+    }
+    let display = Display(id: 1, bounds: screen.frame, scale: screen.backingScaleFactor)
+    session.start(display: display, rect: CGRect(x: 0, y: 0, width: width, height: height)) {
+      _, _ in
+      let content = try await SCShareableContent.currentProcess
+      let target = try XCTUnwrap(content.windows.first { Int($0.windowID) == window.windowNumber })
+      let config = SCStreamConfiguration()
+      config.width = width
+      config.height = height
+      return (SCContentFilter(desktopIndependentWindow: target), config)
+    }
+    try await waitUntil { session.progress?.status == .ready }
+    auto.toggle()
+    try await waitUntil { steps == 1 }
+    try await Task.sleep(for: .milliseconds(50))
+    try show(height / 2)
+    try await waitUntil { auto.state == .stalled }
+    XCTAssertEqual(steps, 3)
+    XCTAssertEqual(session.progress?.height, height * 2)
+    session.complete()
+    await fulfillment(of: [finished], timeout: 3)
+  }
+
   func testLiveWindowScrollAndEditWithQuickCopyEnabled() async throws {
     try await capture(interrupt: false)
   }

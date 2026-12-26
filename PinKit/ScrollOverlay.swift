@@ -112,7 +112,7 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func show(autoScroll: AutoScroll = AutoScroll()) {
-    let width = min(512, screen.width)
+    let width = min(520, screen.width)
     let height: CGFloat = 62
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
     let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
@@ -213,8 +213,9 @@ private struct ScrollBar: View {
   }
 
   private var choosing: Bool {
-    autoScroll.direction == nil && model.progress?.status == .ready
-      && autoScroll.state != .running && autoScroll.state != .permission
+    !model.finishing && model.interruption == nil && autoScroll.direction == nil
+      && model.progress?.status == .ready
+      && [.manual, .paused, .stalled].contains(autoScroll.state)
   }
 
   private var status: (symbol: String, title: String) {
@@ -237,11 +238,11 @@ private struct ScrollBar: View {
     default: break
     }
     if autoScroll.state == .paused && model.progress?.status != .reversed {
-      return ("pause", tr("已暂停，可手动滚动"))
+      return ("pause", tr("已暂停"))
     }
     switch model.progress?.status {
     case nil: return ("viewfinder", tr("正在准备滚动截图…"))
-    case .ready: return ("scroll", tr("可在框内手动滚动"))
+    case .ready: return ("viewfinder", tr("框内可手动滚动"))
     case .down: return ("arrow.down", tr("继续向下滚动"))
     case .up: return ("arrow.up", tr("继续向上滚动"))
     case .tooFast: return ("square.stack", tr("未接上，请往回滚一点"))
@@ -255,7 +256,7 @@ private struct ScrollBar: View {
       if settingsUnavailable { return tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.appControl.name) }
       return tr("已授权请重开拾屏，也可手动滚动")
     }
-    if autoScroll.state == .stalled && autoScroll.direction == nil { return tr("请在框内试滚，或换个方向") }
+    if autoScroll.state == .stalled && autoScroll.direction == nil { return tr("可换方向或手动滚动") }
     guard let p = model.progress else { return "" }
     let size = "\(p.width) × \(p.height) px"
     let added = p.height - model.initialHeight
@@ -264,7 +265,6 @@ private struct ScrollBar: View {
 
   private var action: (symbol: String, title: String) {
     if canAdjust { return ("slider.horizontal.3", tr("手动补帧…")) }
-    if choosing { return ("arrow.down", tr("自动向下")) }
     switch autoScroll.state {
     case .running: return ("pause.fill", tr("暂停"))
     case .permission: return ("gearshape", tr("授权设置…"))
@@ -278,9 +278,7 @@ private struct ScrollBar: View {
   }
 
   private func performAction() {
-    if choosing {
-      autoScroll.toggle(.down)
-    } else if canAdjust {
+    if canAdjust {
       model.onAdjust()
     } else if autoScroll.state == .permission {
       settingsUnavailable = !PrivacyPane.appControl.open()
@@ -299,43 +297,60 @@ private struct ScrollBar: View {
       } else {
         let info = status
         HStack(spacing: 8) {
-          Image(systemName: info.symbol)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(autoScroll.state == .running ? Color.accentColor : .primary)
-            .frame(width: 20)
-            .accessibilityHidden(true)
+          if !choosing {
+            Image(systemName: info.symbol)
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(autoScroll.state == .running ? Color.accentColor : .primary)
+              .frame(width: 20)
+              .accessibilityHidden(true)
+          }
           VStack(alignment: .leading, spacing: 3) {
             Text(info.title).font(.body.weight(.medium)).lineLimit(2)
-            if !detail.isEmpty {
-              Text(verbatim: detail).monospacedDigit().font(.system(size: 12))
+            let subtitle = detail
+            if !subtitle.isEmpty {
+              Text(verbatim: subtitle).font(.system(size: 12)).monospacedDigit()
                 .foregroundStyle(Color.supportingText).lineLimit(2)
             }
           }
         }
         .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, alignment: .leading)
-        if !model.finishing && model.interruption == nil {
-          if choosing && autoScroll.state.canToggle {
+        if choosing {
+          HStack(spacing: 8) {
             Button {
               autoScroll.toggle(.up)
             } label: {
-              Label(tr("自动向上"), systemImage: "arrow.up")
+              Label(tr("自动向上"), systemImage: "arrow.up").fixedSize().frame(minWidth: 70)
             }
             .help(tr("从下往上截取聊天记录"))
-          }
-          if canAdjust || autoScroll.state.canToggle {
-            let item = action
-            Button(action: performAction) {
-              Label(item.title, systemImage: item.symbol).frame(minWidth: 72)
+            Button {
+              autoScroll.toggle(.down)
+            } label: {
+              Label(tr("自动向下"), systemImage: "arrow.down").fixedSize().frame(minWidth: 70)
             }
-            .help(canAdjust ? tr("调整重叠并补帧") : item.title)
-            .accessibilityLabel(canAdjust ? tr("调整重叠并补帧") : item.title)
+            .primaryAction()
+            .help(tr("自动向下滚动"))
           }
+          .fixedSize()
+        } else if !model.finishing && model.interruption == nil
+          && (canAdjust || autoScroll.state.canToggle)
+        {
+          let item = action
+          Button(action: performAction) {
+            Label(item.title, systemImage: item.symbol).fixedSize().frame(minWidth: 76)
+          }
+          .fixedSize()
+          .help(canAdjust ? tr("调整重叠并补帧") : item.title)
+          .accessibilityLabel(canAdjust ? tr("调整重叠并补帧") : item.title)
         }
         Divider().frame(height: 20)
         Button(tr("取消"), action: model.onCancel).help(tr("取消截图"))
-        Button(tr("完成"), action: model.onDone).primaryAction()
-          .disabled(!model.hasFrame || model.finishing)
+        let done = Button(tr("完成"), action: model.onDone)
+        if choosing {
+          done
+        } else {
+          done.primaryAction().disabled(!model.hasFrame || model.finishing)
+        }
       }
     }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
       .floatingControls(radius: 22)
