@@ -2,6 +2,11 @@
 
 [English](#english)
 
+## 0.4.5 正式版 · 构建 27
+
+- [发布检查](https://github.com/wanggang8/PinKit/actions/runs/51940225480)在 macOS 15 和 26 的 Intel 运行器上各通过 109 项核心测试。[macOS 15 启动检查](https://github.com/wanggang8/PinKit/actions/runs/51940225480/job/160591181171)验证了通用 DMG 的校验和、主程序和识字程序的签名及图标资源，确认应用成功启动。
+- [macOS 15](https://github.com/wanggang8/PinKit/actions/runs/51937389045) 和 [macOS 26](https://github.com/wanggang8/PinKit/actions/runs/51937370302) 各通过 3 项滚动截图专项测试，覆盖双向点按、暂停与继续、手动补帧和页面回弹。测试使用合成窗口和模拟滚动指令，未在这些运行器上向真实聊天应用发送滚轮事件。
+
 ## 0.4.4 正式版 · 构建 26
 
 [发布流水线](https://github.com/wanggang8/PinKit/actions/runs/51928256394)在 Intel 运行器上完成以下检查。
@@ -30,6 +35,11 @@
 - **系统与硬件**。工程最低部署版本为 macOS 14。[macOS 26 发布构建](https://github.com/wanggang8/PinKit/actions/runs/51901746260/job/160466574756)通过了核心测试、签名和打包。[macOS 15 上的 Xcode 26.3](https://github.com/wanggang8/PinKit/actions/runs/51902030322/job/160467491101) 在编译 HistoryStore.swift 时报告并发隔离错误，未能运行测试。macOS 15 的运行兼容性尚未验证。混合倍率、负坐标、跨屏坐标和截图期间显示器变化采用模拟测试。没有旧版系统、不同倍率的实体双屏、热插拔、跨空间全屏切换或单应用权限的本轮实机结论。不把测试程序的事件当作实体触控板测试。
 
 ## English
+
+### PinKit 0.4.5 · Build 27
+
+- The [release workflow](https://github.com/wanggang8/PinKit/actions/runs/51940225480) passed 109 core tests on each of two Intel hosts running macOS 15 and 26. The [macOS 15 launch check](https://github.com/wanggang8/PinKit/actions/runs/51940225480/job/160591181171) verified the universal DMG checksum, both executable signatures and icon resources, then launched the packaged app.
+- Three scrolling capture tests passed on both [macOS 15](https://github.com/wanggang8/PinKit/actions/runs/51937389045) and [macOS 26](https://github.com/wanggang8/PinKit/actions/runs/51937370302). They covered direction controls, pause and resume, manual alignment, and recovery from a rebound. The tests used synthetic windows and simulated scroll commands. They did not send scroll events to real chat apps.
 
 ### PinKit 0.4.4 · Build 26
 

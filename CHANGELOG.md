@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.4.5 · 未发布 / Unreleased
+## [0.4.5](https://github.com/wanggang8/PinKit/releases/tag/v0.4.5) · 正式版 / Release
 
 - 长截图可自动向上或向下滚动。画面轻微回弹时继续拼接，明显回退时保留进度并暂停，可沿原方向继续。
 - 工具栏显示新增高度，标记当前截取位置。刚授权后仍无法自动滚动时，提示重开拾屏。

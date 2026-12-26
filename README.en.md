@@ -51,6 +51,10 @@ Open History, Pick Color, Format JSON or Settings from More Actions in the captu
 
 ## Capture a scrolling page
 
+<p align="center">
+  <img src="docs/scroll-en.png" width="536" alt="Scrolling Capture toolbar with manual scrolling, Scroll Up and Scroll Down" />
+</p>
+
 1. Bring the window to the front. Press **⇧⌘2**, select content inside that window, and click **Scrolling Capture** in the toolbar. You can also choose **Scrolling Capture** from the menu bar before selecting the area.
 2. Choose **Scroll Up** to capture older messages or **Scroll Down** to continue down a page. PinKit waits for movement to settle before joining each step. The toolbar shows the image size and how many pixels have been added.
 3. You can also scroll manually in the selection. The first successful join locks the direction. **Pause** keeps the current image. If the page moves back, return to the overlap and resume in the same direction. If the page stops growing, you can wait for new content or choose **Done**.
