@@ -202,7 +202,9 @@
 "暂停" = "Pause";
 "暂停自动滚动" = "Pause auto scroll";
 "继续" = "Resume";
-"继续自动滚动" = "Resume auto scroll";
+"继续自动向上滚动" = "Resume scrolling up";
+"继续自动向下滚动" = "Resume scrolling down";
+"自动向上滚动" = "Scroll up automatically";
 "正在向下滚动…" = "Scrolling down…";
 "自动向下滚动" = "Scroll down automatically";
 "没有新内容，可继续或完成" = "No new content. Resume or click Done.";

@@ -277,6 +277,17 @@ private struct ScrollBar: View {
     }
   }
 
+  private var actionLabel: String {
+    if canAdjust { return tr("调整重叠并补帧") }
+    switch autoScroll.state {
+    case .permission: return PrivacyPane.appControl.name
+    case .running: return tr("暂停自动滚动")
+    case .paused, .stalled, .covered:
+      return direction == .up ? tr("继续自动向上滚动") : tr("继续自动向下滚动")
+    default: return direction == .up ? tr("自动向上滚动") : tr("自动向下滚动")
+    }
+  }
+
   private func performAction() {
     if canAdjust {
       model.onAdjust()
@@ -322,6 +333,7 @@ private struct ScrollBar: View {
             } label: {
               Label(tr("自动向上"), systemImage: "arrow.up").fixedSize().frame(minWidth: 70)
             }
+            .accessibilityIdentifier("scroll.up")
             .help(tr("从下往上截取聊天记录"))
             Button {
               autoScroll.toggle(.down)
@@ -329,6 +341,7 @@ private struct ScrollBar: View {
               Label(tr("自动向下"), systemImage: "arrow.down").fixedSize().frame(minWidth: 70)
             }
             .primaryAction()
+            .accessibilityIdentifier("scroll.down")
             .help(tr("自动向下滚动"))
           }
           .fixedSize()
@@ -340,8 +353,9 @@ private struct ScrollBar: View {
             Label(item.title, systemImage: item.symbol).fixedSize().frame(minWidth: 76)
           }
           .fixedSize()
-          .help(canAdjust ? tr("调整重叠并补帧") : item.title)
-          .accessibilityLabel(canAdjust ? tr("调整重叠并补帧") : item.title)
+          .accessibilityIdentifier("scroll.action")
+          .help(actionLabel)
+          .accessibilityLabel(actionLabel)
         }
         Divider().frame(height: 20)
         Button(tr("取消"), action: model.onCancel).help(tr("取消截图"))
