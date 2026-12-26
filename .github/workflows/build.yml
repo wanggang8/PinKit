@@ -12,18 +12,23 @@ on:
         type: string
         required: false
       runner:
-        description: macOS runner
+        description: macOS 26 build runner
         type: choice
         options: [macos-26, macos-26-intel]
         default: macos-26
+      compatibility_runner:
+        description: macOS 15 test and launch runner
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
 
 permissions:
   contents: read
 
 jobs:
   compatibility:
-    name: Core tests on macOS 15 (Apple silicon)
-    runs-on: macos-15
+    name: Core tests on macOS 15
+    runs-on: ${{ inputs.compatibility_runner || 'macos-15-intel' }}
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -34,6 +39,7 @@ jobs:
       - name: Run core tests on macOS 15
         run: |
           sw_vers
+          uname -m
           xcodebuild -version
           scripts/test.sh core
 
@@ -98,7 +104,7 @@ jobs:
     name: Launch the universal DMG on macOS 15
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: macos-15
+    runs-on: ${{ inputs.compatibility_runner || 'macos-15-intel' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -112,6 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
+          uname -m
           cd dist
           shasum -a 256 -c *.dmg.sha256
           mount=$(mktemp -d "$RUNNER_TEMP/pinkit.XXXXXX")
