@@ -4,6 +4,6 @@
 
 Please [report vulnerabilities privately](https://github.com/wanggang8/PinKit/security/advisories/new). Include the affected version, system details, reproduction steps and potential impact. Use synthetic data. Omit private screenshots, clipboard contents, history databases, certificates and keys.
 
-当前只维护最新预览版。预览包没有 Apple 开发者身份签名或公证。校验失败时请停止安装。
+当前只维护最新正式版。拾屏使用固定自签名证书，未经 Apple Developer ID 签名或公证。校验失败时请停止安装。
 
-Security fixes target the latest preview. Preview builds lack Developer ID signing and Apple notarization. Stop installation if the checksum fails.
+Security fixes target the latest release. PinKit uses a persistent self-signed certificate. It has no Developer ID signature or Apple notarization. Stop installation if the checksum fails.

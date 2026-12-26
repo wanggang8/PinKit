@@ -19,7 +19,7 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 | `Checks/run-workload.sh stress` | 100 synthetic 4K entries, three pins and six OCR requests. Measure host footprint after 60 seconds and check for retained windows. Sample child processes separately for combined peaks |
 | `Checks/run-probe.sh` | 4K PNG round trips and a second process writing to a dedicated test pasteboard |
 | `xcrun swift-format lint --strict --recursive PinKit PinKitTests Checks` | Swift formatting |
-| `scripts/package.sh` | Build the Release app, verify both architectures, ad hoc signing and entitlements, then mount, copy and check the DMG |
+| `scripts/package.sh --check` | Build in a temporary directory and verify architectures, signatures and entitlements. No DMG is created. |
 
 全量测试需要保持桌面解锁，并会短暂打开测试窗口和注册全局快捷键。先保存草稿、关闭拾屏，测试时避免移动鼠标。检查跳过的用例，不能把跳过算作通过。界面改动请检查浅色、深色、降低透明度和增加对比度。
 
@@ -27,22 +27,22 @@ Save drafts and quit PinKit before the full suite. Keep the Mac unlocked and the
 
 For standalone build 19 the main app uses Hardened Runtime without App Sandbox. PinKitOCR has its own sandbox with only the App Sandbox entitlement and an embedded Info.plist. Test both the helper on its own and the parent-to-helper pipe. Do not add the Inherit entitlement to this build. The build script signs the helper explicitly so Xcode does not inject test-only entitlements. Release packaging signs the helper before the enclosing app and checks both architectures and entitlements for each executable.
 
-The core suite runs on macOS 15 with Xcode 26.3 and on the macOS 26 build runner. The macOS 26 runner builds the universal DMG. On main, version tags and manual runs, a separate macOS 15 runner checks its checksum, signature and icon resources, then launches the packaged app. Publishing requires all three jobs to pass. See the [compatibility matrix](docs/compatibility.md#english) for the scope of testing.
+The core suite runs on macOS 15 with Xcode 26.3 and on macOS 26. The macOS 15 runner also checks that the app launches. Release runs build the universal DMG on macOS 26. A separate macOS 15 runner verifies the checksum, the signing identities of the app and OCR helper, and the icons, then launches the packaged app. Publishing requires all three jobs to pass. See the [compatibility matrix](docs/compatibility.md#english) for the scope of testing.
 
 The macOS 26.2 SDK in Xcode 26.3 uses `PinKit/AppIcon.icns` because its asset compiler crashes on the Icon Composer source on macOS 15. Other SDKs compile `PinKit/AppIcon.icon` and generate both icon formats. When changing the icon, refresh the checked-in file from `Contents/Resources/AppIcon.icns` of a fresh build with the newer SDK.
 
 ## 发布 · Releases
 
-`main`、拉取请求和手动运行都会测试并打包。推送与应用版本匹配的版本标签会创建公开预览版。手动运行默认只生成测试包。普通测试使用临时签名。发布标签必须使用固定证书，缺少证书时停止发布。不要提交密钥、历史数据库、个人截图、构建目录或安装包。
+`main`、拉取请求和未指定标签的手动运行只做构建与验证，不生成或上传安装包。只有匹配应用版本的发布标签和该标签的发布重试可以生成 DMG。主程序和识字程序都必须通过固定证书校验。通过后自动发布并标为 Latest。不要提交密钥、历史数据库、个人截图、构建目录或安装包。
 
-For a local signed DMG, set `PINKIT_SIGNING_IDENTITY` to the SHA-1 fingerprint of an existing code-signing certificate in the login keychain, then run `scripts/package.sh vX.Y.Z`. Use `PINKIT_KEYCHAIN` for a different keychain path. Untagged builds without an identity are marked `-adhoc.dmg` and are intended for testing.
+For a local signed DMG, set `PINKIT_SIGNING_IDENTITY` to the SHA-1 fingerprint of an existing code-signing certificate in the login keychain, then run `scripts/package.sh vX.Y.Z`. Use `PINKIT_KEYCHAIN` for a different keychain path. Only the dedicated GitHub signing identity may be used for project releases. For local checks, use `scripts/package.sh --check`.
 
 For automated releases, keep one dedicated signing identity across versions. Configure the encrypted repository secrets `PINKIT_RELEASE_P12` (base64-encoded, password-protected PKCS#12) and `PINKIT_RELEASE_PASSWORD`, and the repository variable `PINKIT_SIGNING_IDENTITY` (certificate SHA-1 fingerprint). Protect tag creation and review workflow changes before release. Signing runs on a version tag push or an explicit retry from main. The hosted runner imports the identity into a temporary keychain and deletes it on exit. Self-signing provides continuity but does not confer Apple trust or notarization.
 
 1. Update both build configurations in the Xcode project. Increment the build number and set the marketing version to `X.Y.Z`.
-2. Run the full suite and verify the DMG locally. Check the main branch workflow before tagging the tested commit.
-3. Push a tag named `vX.Y.Z`. The workflow checks the tag against the built app version. Only the release job has write access. It verifies the checksum and publishes a GitHub pre-release with the DMG and its SHA-256 file.
-4. Verify both downloaded assets and the marked pre-release. Never replace an existing published version. Ship corrections under a new version.
+2. Run the full suite and `scripts/package.sh --check`. Check the main branch workflow before tagging the tested commit.
+3. Push a tag named `vX.Y.Z` with a matching `## X.Y.Z` entry in the changelog. Only the release job has write access. It publishes the signed build and SHA-256 file with the bilingual release notes and marks the release as Latest.
+4. Verify both downloads and the Latest release. Never replace an existing published version. Ship corrections under a new version.
 
 ## 界面翻译 · Localization
 
@@ -58,4 +58,4 @@ Update both READMEs and the unreleased changelog together for changes to feature
 
 Run `python3 Checks/check_docs.py` on macOS to verify local links, bilingual download and support links, and translation placeholders.
 
-Push and pull request builds use `macos-26-intel` and `macos-15-intel`. Under **Actions → Build and preview → Run workflow**, you can select Apple silicon or Intel independently for the build and compatibility jobs. Both build runners produce a universal DMG. Leave the tag field blank for a test build. To recover a failed release after fixing only the workflow, keychain setup or this guide, run from main and enter the original unpublished tag. The workflow verifies the tagged source is unchanged and never moves the tag or replaces published assets.
+Push and pull request builds use `macos-26-intel` and `macos-15-intel`. Under **Actions → Build and release → Run workflow**, you can select Apple silicon or Intel independently for the build and compatibility jobs. Both build runners support universal releases. Leave the tag field blank for checks without a download. To recover a failed release after fixing only the workflow, keychain setup or this guide, run from main and enter the original unpublished tag. The workflow verifies the tagged source is unchanged and never moves the tag or replaces published assets.

@@ -1,4 +1,4 @@
-name: Build and preview
+name: Build and release
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       unpublished_tag:
-        description: 'Retry a failed, unpublished version tag from main (leave blank for a test build)'
+        description: 'Retry a failed, unpublished version tag from main (leave blank for checks only)'
         type: string
         required: false
       runner:
@@ -42,6 +42,7 @@ jobs:
           uname -m
           xcodebuild -version
           scripts/test.sh core
+          xcrun swift Checks/LaunchProbe.swift build/Tests/Build/Products/Debug/PinKit.app
 
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
@@ -79,9 +80,9 @@ jobs:
         run: |
           xcodebuild -version
           scripts/test.sh core
-      - name: Build and verify test DMG
+      - name: Verify the universal build without packaging
         if: steps.version.outputs.tag == ''
-        run: scripts/package.sh
+        run: scripts/package.sh --check
       - name: Sign and verify release DMG
         if: steps.version.outputs.tag != ''
         env:
@@ -91,19 +92,19 @@ jobs:
           PINKIT_SIGNING_IDENTITY: ${{ vars.PINKIT_SIGNING_IDENTITY }}
         run: scripts/package-release.sh "$RELEASE_TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name != 'pull_request'
+        if: steps.version.outputs.tag != ''
         with:
-          name: PinKit-macOS
+          name: PinKit-${{ steps.version.outputs.tag }}-signed
           path: |
-            dist/*.dmg
-            dist/*.dmg.sha256
+            dist/PinKit-*-universal.dmg
+            dist/PinKit-*-universal.dmg.sha256
           if-no-files-found: error
           retention-days: 7
 
   runtime:
     name: Launch the universal DMG on macOS 15
     needs: build
-    if: github.event_name != 'pull_request'
+    if: needs.build.outputs.release_tag != ''
     runs-on: ${{ inputs.compatibility_runner || 'macos-15-intel' }}
     timeout-minutes: 5
     steps:
@@ -112,9 +113,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: PinKit-macOS
+          name: PinKit-${{ needs.build.outputs.release_tag }}-signed
           path: dist
       - name: Verify and launch the packaged app
+        env:
+          RELEASE_IDENTITY: ${{ vars.PINKIT_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
           sw_vers
@@ -127,11 +130,15 @@ jobs:
           app="$RUNNER_TEMP/拾屏.app"
           ditto "$mount/拾屏.app" "$app"
           codesign --verify --strict --deep --all-architectures "$app"
+          [[ "$RELEASE_IDENTITY" =~ ^[0-9a-fA-F]{40}$ ]]
+          for executable in PinKit PinKitOCR; do
+            codesign --verify --strict --all-architectures -R="certificate leaf = H\"$RELEASE_IDENTITY\"" "$app/Contents/MacOS/$executable"
+          done
           test -s "$app/Contents/Resources/Assets.car"
           test -s "$app/Contents/Resources/AppIcon.icns"
           xcrun swift ../Checks/LaunchProbe.swift "$app"
 
-  preview:
+  release:
     if: needs.build.outputs.release_tag != ''
     needs: [build, compatibility, runtime]
     runs-on: ubuntu-latest
@@ -141,26 +148,37 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: PinKit-macOS
-      - name: Publish verified preview
+          name: PinKit-${{ needs.build.outputs.release_tag }}-signed
+      - name: Publish the verified release as Latest
         env:
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha256sum --check *.dmg.sha256
-          gh release create "$RELEASE_TAG" *.dmg *.dmg.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "拾屏 · PinKit $RELEASE_TAG Preview" --notes-file - <<'NOTES'
-          **拾屏 · 极简 macOS 截图工具** · [中文说明](https://github.com/wanggang8/PinKit#readme)
+          version=${RELEASE_TAG#v}
+          images=(PinKit-"$version"-*-universal.dmg)
+          [[ ${#images[@]} == 1 && -f "${images[0]}" ]]
+          dmg=${images[0]}
+          sha256sum --check "$dmg.sha256"
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          link="$repo/releases/download/$RELEASE_TAG/$dmg"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$RELEASE_TAG" |
+            awk -v version="$version" '/^## / { selected = ($2 == version); next } selected' > changes.md
+          test -s changes.md
+          gh release create "$RELEASE_TAG" "$dmg" "$dmg.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "拾屏 · PinKit $RELEASE_TAG" --notes-file - <<NOTES
+          [下载通用 DMG · Download for macOS]($link) · [SHA-256]($link.sha256) · [中文说明]($repo/blob/$RELEASE_TAG/README.md) · [English guide]($repo/blob/$RELEASE_TAG/README.en.md)
 
-          macOS 14+，支持 Apple 芯片与 Intel。下载下方 DMG，核对 SHA-256 后将「拾屏」拖到「应用程序」。从菜单栏启动，⇧⌘2 截图，⇧⌘1 打开历史。历史记录默认关闭。可从菜单栏「语言 / Language」即时切换中英文。
+          macOS 14+ · Apple silicon & Intel
 
-          **预览版使用固定的自签名证书，未经 Apple 公证。** macOS 可能阻止打开。仅在确认来源可信时按说明操作。首次截图需手动授权录屏并重新打开拾屏，从旧的临时签名版本升级时，可能需要重新授权一次。
+          ## 本版更新 · What's new
 
-          **PinKit · Minimal macOS screenshot tool** · [English guide](https://github.com/wanggang8/PinKit/blob/main/README.en.md)
+          $(cat changes.md)
 
-          macOS 14+ on Apple silicon and Intel. Verify the DMG checksum and drag 拾屏 to Applications. Use ⇧⌘2 to capture or ⇧⌘1 to open history. Recording history is opt-in. Switch between English and Simplified Chinese in the 语言 / Language menu.
+          ## 安装 · Installation
 
-          **Signed with a persistent self-signed certificate, without Apple notarization.** macOS may block launch. Follow the guide only if you trust the source. Grant Screen Recording and reopen the app. Upgrading from an ad hoc build may require a new grant.
+          核对校验和，保存贴图和临时草稿，退出旧版后将「拾屏」拖到「应用程序」。按 **⇧⌘2** 截图，按 **⇧⌘1** 打开历史。首次截图需授权录屏。安装包内的应用沿用固定自签名证书，未经 Apple 公证，macOS 可能阻止首次启动。
+
+          Verify the checksum, save temporary pins and drafts, quit the old version and drag 拾屏 to Applications. Press **⇧⌘2** to capture or **⇧⌘1** for History. Grant Screen Recording access on first use. PinKit uses a persistent self-signed certificate without Apple notarization. macOS may block the first launch.
           NOTES

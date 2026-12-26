@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wanggang8/PinKit/releases"><img src="docs/download-zh.svg" alt="下载 macOS 预览版" width="212" /></a>
+  <a href="https://github.com/wanggang8/PinKit/releases"><img src="docs/download-zh.svg" alt="下载 macOS 正式版" width="212" /></a>
 </p>
 
-<p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple 芯片与 Intel &nbsp; · &nbsp; 预览版未经 Apple 公证</sub></p>
+<p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple 芯片与 Intel &nbsp; · &nbsp; 固定签名，未经 Apple 公证</sub></p>
 
 ![在示例图表上框选区域，用箭头标出峰值，下方为拾屏的标注工具栏](docs/capture.png)
 
@@ -38,7 +38,7 @@
 
 选区工具栏的「更多操作」可以直接打开历史、取色、JSON 和设置。隐藏工具栏后，右键或按 H 恢复。「还原快捷键」只重置键位，保留复制偏好、语言和隐私设置。
 
-## 0.4.3 操作指南
+## 操作指南
 
 [本版更新](CHANGELOG.md) · [0.4.0 功能与使用限制](docs/0.4.0.md)
 
@@ -109,7 +109,7 @@ macOS 27.3 起，在「系统设置 → 隐私与安全 → 系统与 App 保护
 2. 双击 DMG，把「拾屏」拖入「应用程序」。推出磁盘映像，从「应用程序」启动拾屏，在屏幕顶部的菜单栏找取景框图标。
 3. 第一次截图时，在「系统设置 → 隐私与安全 → 录屏与系统录音」中允许拾屏录制屏幕。旧版系统可能称为「屏幕录制」。退出并重新打开拾屏。
 
-> **预览版未经 Apple 公证。** 预览版没有 Developer ID 签名。若 macOS 拦截启动，仅在确认来源可信时按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 选择「仍要打开」。如果校验失败或系统报告恶意软件，请停止安装。
+> **拾屏使用固定自签名证书，未经 Apple 公证。** 该证书不属于 Apple Developer ID。若 macOS 拦截启动，仅在确认来源可信时按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 选择「仍要打开」。如果校验失败或系统报告恶意软件，请停止安装。
 
 </details>
 
@@ -163,14 +163,14 @@ macOS 27.3 起，在「系统设置 → 隐私与安全 → 系统与 App 保护
 
 先保存草稿、退出旧版，替换「应用程序」中的副本再启动。在「设置 → 历史与隐私」核对当前运行版本的录屏访问状态。正常升级无需预先删除权限。若已允许但重启后仍无法截图，请确认只运行了这一份拾屏。只有在开关仍失效时，才从录屏权限列表移除拾屏，重新添加当前副本并重启应用。
 
-预览版还需要在更多系统上验证权限变更、系统保存面板和高负载识字后的内存回落。
+仍需在更多系统上验证权限变更、系统保存面板和高负载识字后的内存回落。
 
 </details>
 
 <details>
 <summary><strong>从源码构建</strong></summary>
 
-用 Xcode 26 或更新版本打开 `PinKit.xcodeproj`，选择 PinKit 和 My Mac，按 ⌘R。运行 `scripts/package.sh` 可在 `dist/` 生成通用 DMG 和校验文件。无需第三方依赖或开发者证书。
+用 Xcode 26 或更新版本打开 `PinKit.xcodeproj`，选择 PinKit 和 My Mac，按 ⌘R。运行 `scripts/package.sh --check` 可验证通用构建，无需第三方依赖或开发者证书。日常安装和更新请使用发布页提供的固定签名 DMG。
 
 </details>
 

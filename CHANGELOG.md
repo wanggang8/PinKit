@@ -2,9 +2,11 @@
 
 ## 0.4.4 · 未发布 / Unreleased
 
+- 安装和更新请从 GitHub 的 Latest 下载。主程序和识字程序沿用固定发布证书，常规构建不再提供临时签名安装包。
 - 统一由历史库管理数据库事务，保留现有记录、收藏和存储格式。
 - 使用 Xcode 26.3 构建时采用传统应用图标。发布构建保留 Liquid Glass 图标，并在 macOS 15 上检查同一份通用安装包能否启动。
 
+- Install and update from the Latest GitHub release. The app and OCR helper keep the same release certificate. Routine builds no longer distribute ad hoc installers.
 - History now manages each transaction on one connection. Existing entries, favorites and the database format are unchanged.
 - Builds with Xcode 26.3 use the classic app icon. Release builds retain the Liquid Glass icon, and CI checks that the app in the universal DMG launches on macOS 15.
 

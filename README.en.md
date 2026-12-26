@@ -14,7 +14,7 @@
   <a href="https://github.com/wanggang8/PinKit/releases"><img src="docs/download-en.svg" alt="Download for macOS" width="212" /></a>
 </p>
 
-<p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple silicon &amp; Intel &nbsp; · &nbsp; Preview · Not notarized by Apple</sub></p>
+<p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple silicon &amp; Intel &nbsp; · &nbsp; Persistent signature · Not notarized by Apple</sub></p>
 
 ![PinKit’s annotation toolbar and a red arrow highlighting the peak of a sample chart](docs/capture-en.png)
 
@@ -38,7 +38,7 @@
 
 Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
 
-## Using PinKit 0.4.3
+## Using PinKit
 
 [What changed](CHANGELOG.md) · [0.4.0 features and limitations](docs/0.4.0.md#english)
 
@@ -109,7 +109,7 @@ To open PinKit automatically, enable **Launch at login** in Settings → General
 2. Open the DMG, drag **拾屏** to Applications and eject the disk image. Launch PinKit from Applications and look for the viewfinder in the menu bar.
 3. At first capture, allow PinKit in System Settings → Privacy & Security → Screen & System Audio Recording (Screen Recording on some versions). Quit and reopen PinKit.
 
-> **Apple has not notarized these previews.** Preview builds have no Developer ID signature. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway only if you trust the source. Stop if verification fails or macOS reports malware.
+> **PinKit uses a persistent self-signed certificate and has no Apple notarization.** The certificate is independent of Apple Developer ID. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway only if you trust the source. Stop if verification fails or macOS reports malware.
 
 </details>
 
@@ -163,14 +163,14 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 
 Save drafts, quit the old version, replace it in Applications and launch the new copy. Local and GitHub signing identities differ. Switching between them can require a new grant even when the version is unchanged. Check the running copy’s screen recording status under Settings → History & Privacy. Leave existing grants in place. If capture still fails after a restart despite the switch being on, make sure only one copy is running. Only if the grant remains stale, remove PinKit from the Screen Recording list, add the current copy and relaunch it.
 
-Preview testing is still limited for permission changes, the native save dialog and memory recovery after heavy OCR use.
+Testing is still limited for permission changes, the native save dialog and memory recovery after heavy OCR use.
 
 </details>
 
 <details>
 <summary><strong>Build from source</strong></summary>
 
-Open `PinKit.xcodeproj` in Xcode 26 or later, select PinKit and My Mac, and press ⌘R. Run `scripts/package.sh` to generate a universal DMG and checksum in `dist/`. No external dependencies or developer certificate required.
+Open `PinKit.xcodeproj` in Xcode 26 or later, select PinKit and My Mac, and press ⌘R. Run `scripts/package.sh --check` to verify the universal build without external dependencies or a developer certificate. For everyday use and updates, download the signed DMG from Releases.
 
 </details>
 

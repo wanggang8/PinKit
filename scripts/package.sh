@@ -1,17 +1,19 @@
 #!/bin/bash
-# Local test builds can be ad hoc. A release must use the configured identity.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-identity=${PINKIT_SIGNING_IDENTITY:-}
-if [[ -n "$identity" && ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
-  echo "Expected a code signing certificate SHA-1 fingerprint." >&2
-  exit 1
+if [[ $# != 1 || ( "$1" != --check && ! "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ) ]]; then
+  echo "Usage: scripts/package.sh --check | vX.Y.Z" >&2
+  exit 2
 fi
-if [[ -n "${1:-}" && -z "$identity" ]]; then
-  echo "Refusing an ad hoc release. Set PINKIT_SIGNING_IDENTITY to the existing signing certificate." >&2
-  exit 1
+identity=""
+if [[ "$1" != --check ]]; then
+  identity=${PINKIT_SIGNING_IDENTITY:-}
+  if [[ ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    echo "A DMG requires a signing certificate fingerprint in PINKIT_SIGNING_IDENTITY." >&2
+    exit 1
+  fi
 fi
-mkdir -p build dist
+mkdir -p build
 work=$(mktemp -d "$PWD/build/package.XXXXXX")
 device=""
 cleanup() {
@@ -29,7 +31,7 @@ plist="$app/Contents/Info.plist"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
 number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$number" =~ ^[0-9]+$ ]]
-if [[ -n "${1:-}" && "$1" != "v$version" ]]; then
+if [[ "$1" != --check && "$1" != "v$version" ]]; then
   echo "Expected tag v$version, got $1" >&2
   exit 1
 fi
@@ -78,9 +80,13 @@ verify_app() {
   verify_binary "$1/Contents/MacOS/PinKitOCR" io.github.wanggang8.PinKit.OCR OCR/OCR.entitlements
 }
 verify_app "$app"
+if [[ "$1" == --check ]]; then
+  echo "Verified PinKit $version ($number) for both architectures. No DMG requested."
+  exit 0
+fi
 
+mkdir -p dist
 name="PinKit-$version-$number-universal.dmg"
-if [[ -z "$identity" ]]; then name="PinKit-$version-$number-adhoc.dmg"; fi
 dmg="$work/$name"
 mkdir "$work/payload"
 ditto "$app" "$work/payload/拾屏.app"
