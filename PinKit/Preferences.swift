@@ -9,7 +9,7 @@ final class Preferences: ObservableObject {
   let shortcut = GlobalShortcut()
   let history: HistoryService
   #if DEBUG
-    var shortcutHintFrame: CGRect?
+    weak var shortcutHintView: NSView?
   #endif
   @Published private(set) var bindings: [Command: Shortcut] = [:]
   @Published var quick: Bool {
@@ -273,11 +273,7 @@ struct SettingsView: View {
           )
           .font(.callout).foregroundStyle(Color.supportingText)
           #if DEBUG
-            .onGeometryChange(for: CGRect.self) {
-              $0.frame(in: .global)
-            } action: {
-              settings.shortcutHintFrame = $0
-            }
+            .background(ShortcutHintAnchor(settings: settings))
           #endif
         }.padding(.horizontal, 3)
       }
@@ -362,3 +358,15 @@ extension NSWindow {
     return true
   }
 }
+
+#if DEBUG
+  private struct ShortcutHintAnchor: NSViewRepresentable {
+    let settings: Preferences
+    func makeNSView(context: Context) -> NSView {
+      let view = NSView()
+      settings.shortcutHintView = view
+      return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+#endif

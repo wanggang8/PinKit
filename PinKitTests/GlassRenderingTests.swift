@@ -192,13 +192,14 @@ final class GlassRenderingTests: XCTestCase {
     defer { prefs.close() }
     prefs.appearance = NSAppearance(named: .aqua)
     @MainActor func checkShortcutHint(_ image: CGImage, name: String) throws {
-      let root = try XCTUnwrap(prefs.contentView)
-      let frame = try XCTUnwrap(settings.shortcutHintFrame)
-      XCTAssertTrue(root.bounds.contains(frame))
-      let y = image.height - Int(root.bounds.height)
+      let hint = try XCTUnwrap(settings.shortcutHintView)
+      XCTAssertTrue(hint.window === prefs)
+      let frame = hint.convert(hint.bounds, to: nil).integral
+      XCTAssertFalse(frame.isEmpty)
+      XCTAssertTrue(prefs.contentLayoutRect.contains(frame))
       try checkHint(
         image, x: Int(frame.minX)...Int(frame.maxX),
-        y: (y + Int(frame.minY))...(y + Int(frame.maxY)), name: name)
+        y: (image.height - Int(frame.maxY))...(image.height - Int(frame.minY)), name: name)
     }
     let prefsImage = try await attach(prefs, "Settings-Light")
     try checkShortcutHint(prefsImage, name: "Settings-Light")
