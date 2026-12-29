@@ -18,6 +18,7 @@ case "$mode" in
   history)
     for suite in HistoryLibraryTests HistoryTests HistorySearchTests HistoryPersistenceTests \
       PanelInteractionTests/testHistoryClearCancelAndConfirm \
+      PanelInteractionTests/testSmartPasteUsesOnlyExplicitConfirmationAndHonorsOption \
       PanelInteractionTests/testClipboardOptionsEditExclusionsAndRapidMode \
       GlassRenderingTests/testHistoryLibraryInBothLanguages GlassRenderingTests/testPanelMaterials; do
       set -- "$@" "-only-testing:PinKitTests/$suite"

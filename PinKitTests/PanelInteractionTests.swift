@@ -591,6 +591,9 @@ extension PanelInteractionTests {
         XCTAssertEqual(board.writes, count)
         switch choice {
         case .click, .optionClick:
+          if #available(macOS 14.4, *) {
+            try await attach(panel, choice == .click ? "SmartPaste-Click" : "SmartPaste-Option")
+          }
           let id = try XCTUnwrap(panel.model.selected)
           try await waitUntil { panel.model.rowFrames[id]?.isEmpty == false && panel.isKeyWindow }
           let row = try XCTUnwrap(panel.model.rowFrames[id])
