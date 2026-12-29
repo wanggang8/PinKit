@@ -71,7 +71,15 @@ Select vertical content on one display. Avoid fixed headers, animations, and rep
 
 Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
 
-History searches the whole text and highlights matches. Literal matches come first. Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear History**. Favorites are kept by default.
+**Find a line in a long document.** History shows matches in summaries and the index while it checks the rest of each document. It also finds nonconsecutive characters. The preview highlights the match and lets you page through long entries. Copy always includes the entire text. Look for icons marking links, HEX colors, JSON and common code snippets. Use the filter beside the categories to pick a source app. PinKit uses the clipboard source marker when available. Otherwise it estimates the source from the frontmost app at detection time, which can be inaccurate.
+
+In the [0.5.0 long text test](docs/performance.md#history-050), 5 of 100 entries were single lines of about 20 MiB each. A query matching the end of a line took a median of 94 ms on synthetic ASCII data, excluding rendering.
+
+**Search text in screenshots.** With screenshot recording enabled, turn on **Search text in screenshots** under History & Privacy. Local recognition runs in the background for new captures only. It skips screenshots with mosaic or solid masks. Reopen History to see new results. Switching it off stops indexing. Existing results stay with their screenshots until you delete them.
+
+**Copy files again.** Under Copies from other apps → Options, enable **Record file paths**. Multiple files stay together as one entry. PinKit stores only local paths and references the files currently at those paths. If a file is missing or unavailable, the clipboard stays unchanged.
+
+Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear History**. Favorites are kept by default.
 
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
@@ -102,7 +110,7 @@ Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder 
 
 To open PinKit automatically, enable **Launch at login** in Settings → General & Shortcuts. This is off by default. If macOS needs approval, choose Open System Settings to review Login Items.
 
-> **Upgrading**  PinKit keeps settings and history from 0.3.13. If you are upgrading from an earlier version, PinKit leaves the old sandbox data untouched. Set up shortcuts and recording preferences again.
+> **Before upgrading to 0.5.0, save any history and favorites you need.** The new library starts empty and keeps your recording preferences. The old history.sqlite stays on your Mac. This release does not read, import or clear it.
 >
 > To support Smart Paste across apps, the main app runs without App Sandbox and has broader local file access. Hardened Runtime remains enabled and the OCR helper runs in a separate sandbox. Turning off Smart Paste does not restore the main app’s sandbox.
 
@@ -151,7 +159,7 @@ Switching keeps your shortcuts, pins and drafts. It leaves copied content and OC
 - A clipboard marker preserves the screenshot category across restarts, including when you pin and copy the image again. Other apps may remove the marker when rewriting an image. History and pins limit full image decoding to 35,389,440 pixels (8192 × 4320) to bound memory usage.
 - **History is off by default.** Opening the panel never enables recording. Opt into screenshots and other copies separately in Settings → History & Privacy. Copies from other apps require another opt-in.
 - External monitoring normally checks twice a second and speeds up briefly after a copy. For frequent copies, open **Options** next to **Copies from other apps** in History & Privacy and enable **Detect rapid copies**. It uses more energy and is off by default. Copies overwritten between checks can still be missed. Use **Add Apps** in the same window to exclude apps. Sensitive-item markers and exclusions can miss secrets. Pause recording before copying passwords.
-- History lives at `~/Library/Application Support/PinKit/History/history.sqlite` without additional encryption. Limits are 100 entries and 200 MiB of payload. Turning off recording keeps existing entries. To delete favorites too, select **Also delete favorites** and confirm **Clear All History**.
+- History uses `library.sqlite` and `library.sqlite.images/` under `~/Library/Application Support/PinKit/History/` without additional encryption. The defaults are 1,000 items, 500 MiB of original content and 30 days. Under **Retention**, choose 100 to 10,000 items, 200 MiB to 5 GiB and 7 days through unlimited. Entries expire based on the last copy time when History opens or records an item. Favorites count toward limits and stay saved. Previews and indexes take additional space. Retention still applies with recording off. To delete favorites too, select **Also delete favorites** and confirm **Clear All History**.
 - Pins, recognized text and JSON drafts disappear on quit. Save important content before quitting or updating. Inspect images before sharing. Pixelation alone may leave sensitive information recoverable.
 
 </details>

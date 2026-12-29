@@ -15,6 +15,7 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 | `Checks/run-workload.sh` | Optimized 4K TIFF and JSON runs. Compare main-actor time until the next turn and end-to-end elapsed time separately |
 | `Checks/run-workload.sh history` | Verify eight new 4K images and 24 recopy operations, including persisted bytes, order and favorites |
 | `Checks/run-workload.sh navigation` | Verify search results and 4K previews. Report input handling and result latency separately, with first and repeat preview reads in milliseconds |
+| `Checks/run-workload.sh scale` | Query 100 mixed-length entries, verify complete copies and tail matches, then search 1,000 and 10,000 short entries |
 | `Checks/run-workload.sh scroll` | Stitch 48 frames with a changing sidebar and compare all 1440 × 19488 output pixels against the source strips |
 | `Checks/run-workload.sh stress` | 100 synthetic 4K entries, three pins and six OCR requests. Measure host footprint after 60 seconds and check for retained windows. Sample child processes separately for combined peaks |
 | `Checks/run-probe.sh` | 4K PNG round trips and a second process writing to a dedicated test pasteboard |
@@ -30,6 +31,8 @@ For standalone build 19 the main app uses Hardened Runtime without App Sandbox. 
 The core suite runs on macOS 15 with Xcode 26.3 and on macOS 26. The macOS 15 runner also checks that the app launches. Release runs build the universal DMG on macOS 26. A separate macOS 15 runner verifies the checksum, the signing identities of the app and OCR helper, and the icons, then launches the packaged app. Publishing requires all three jobs to pass. See the [compatibility matrix](docs/compatibility.md#english) for the scope of testing.
 
 The macOS 26.2 SDK in Xcode 26.3 uses `PinKit/AppIcon.icns` because its asset compiler crashes on the Icon Composer source on macOS 15. Other SDKs compile `PinKit/AppIcon.icon` and generate both icon formats. When changing the icon, refresh the checked-in file from `Contents/Resources/AppIcon.icns` of a fresh build with the newer SDK.
+
+For the full suite on an isolated desktop, choose **Actions → Full macOS tests → Run workflow**. This run keeps only the synthetic History and Privacy window images for one day.
 
 For an isolated toolbar check, use **Actions → Scrolling capture UI → Run workflow**. The tests click controls on synthetic windows. Only the toolbar PNGs are retained for one day. This workflow has no installer or release step.
 

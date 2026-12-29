@@ -208,3 +208,25 @@ Five alternating pairs on the same Mac measured median combined peaks of 320.98 
 - 单轮复核。隔离 Release 测试包开启两个默认快捷键，关闭历史和智能粘贴，预热 30 秒后每隔 20 秒取样，共 7 次，物理内存为 13.24 至 13.35 MB。运行 `Checks/run-workload.sh stress-clip`，主程序与识字进程合计采样峰值 245.38 MB，60 秒后主程序为 50.02 MB，无贴图或历史窗口残留。运行 `Checks/run-probe.sh`，30 次 4K PNG 往返逐像素通过，100 次长文本查询全部命中，模型结果 P95 为 27.68 ms。
 
 The comparison uses five alternating runs per optimized build. Each search run checked 24 distinct matches in 100 entries. Each preview run cycled through three 4K images 24 times. Background search freed the main thread earlier. Reusing thumbnails avoided decoding the same images again while the panel stayed open. The measurements show no clear improvement in total search time or first preview latency. Scroll timing covers AppKit updates and Core Animation submission, excluding display latency. Idle and OCR stress figures come from one run each.
+
+<a id="history-050"></a>
+
+## 0.5.0 · 历史搜索 / History Search
+
+Apple M4 Pro、macOS 27.3。运行 `Checks/run-workload.sh scale`，使用优化编译、临时磁盘库和生成的 ASCII 单行文本。每组 100 条，短条目约 1 KiB，长条目约 20 MiB。每项 5 次取中位数，单位为毫秒。测试校验最后一条的完整字节、首尾搜索与末尾预览。时间不含剪贴板、开窗和绘制。
+
+| 长条目 / Long items | 读取列表 / List | 头部首次命中 / First head hit | 头部完整搜索 / All head results | 命中末尾 / Tail | 无匹配 / Miss |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.08 | 2.35 | 2.35 | 2.31 | 2.24 |
+| 1 | 0.16 | 0.16 | 2.36 | 20.65 | 21.18 |
+| 5 | 0.16 | 0.16 | 75.27 | 93.69 | 85.23 |
+
+另一次短文本查询包含中文、英文和数字，1,000 条记录完整搜索用时 11.10 毫秒，10,000 条用时 83.25 毫秒。各测一次，未计入界面渲染。面板按每批 100 条显示，列表快照包含所有记录的摘要。
+
+同一台 Mac 上，0.4.5 在 5 条长文场景的列表、末尾命中和无匹配中位数分别为 15.37、593.97 和 669.42 毫秒。新版本对长 ASCII 文本按字节查找。中文、表情和混合文本使用 Unicode 匹配，不能套用上表耗时。索引只覆盖前 65,536 个 Unicode 标量，完整搜索会继续读取更长的正文。
+
+On the same Mac, version 0.4.5 took 15.37 ms to list, 593.97 ms to match the tail and 669.42 ms for a miss with five long items. Run `Checks/run-workload.sh scale` for the optimized 0.5.0 probe with a temporary disk library. These are medians of five queries over 100 synthetic single-line ASCII entries, excluding clipboard access and UI rendering. Long ASCII entries support byte searches. Mixed and non-ASCII text uses Unicode matching. The index covers the first 65,536 Unicode scalars and the full search also checks the remainder.
+
+运行 `Checks/run-workload.sh history`，使用独立测试剪贴板和 8 张合成 4K 图片，核对原始字节、去重、顺序和收藏。8 次新记录从复制完成到历史保存完成的中位耗时为 64.66 毫秒。24 次重复复制并重读列表的中位耗时为 0.69 毫秒。运行 `Checks/run-workload.sh navigation`，100 条含 5,000 字中文前缀的记录中，24 次查询到结果可用的中位耗时为 29.91 毫秒。
+
+The `history` workload verifies eight synthetic 4K images using a dedicated pasteboard. Median persistence time after copy was 64.66 ms. Recopy and list refresh took a median of 0.69 ms over 24 operations. The `navigation` workload returned model results in a median of 29.91 ms for 24 queries over 100 entries with a 5,000-character Chinese prefix.

@@ -1,5 +1,17 @@
 # 更新记录 · Changelog
 
+## 0.5.0 · 正式版 / Release
+
+- **升级前请另存需要的旧记录和收藏。** 0.5.0 使用全新的历史库。旧库保留在本机，不会迁移。已有记录开关继续生效。
+- 历史默认保留 1,000 条、500 MiB 原始内容、30 天，可调整至 10,000 条、5 GiB 和不限天数。自动清理保留收藏。
+- 搜索先显示摘要和索引命中，再查完整正文。长文分段预览，复制保留全文。历史图片使用独立原图和两档预览。
+- 可按来源应用筛选，识别链接、色值、JSON 和常见代码。可单独开启文件路径记录和新截图文字搜索，默认关闭。
+
+- **Save any history and favorites you need before upgrading.** Version 0.5.0 starts with an empty library and keeps recording preferences. The previous library stays on disk without migration.
+- Default retention is 1,000 items, 500 MiB of originals and 30 days. Choose up to 10,000 items, 5 GiB and unlimited time. Automatic cleanup keeps favorites.
+- Search shows early results while checking full text. Long entries use paged previews and copy in full. Images have separate originals and two preview sizes.
+- Filter by source app and identify links, colors, JSON and common code. File path recording and local text search for new screenshots are separate opt-ins.
+
 ## [0.4.5](https://github.com/wanggang8/PinKit/releases/tag/v0.4.5) · 正式版 / Release
 
 - 长截图可自动向上或向下滚动。画面轻微回弹时继续拼接，明显回退时保留进度并暂停，可沿原方向继续。
