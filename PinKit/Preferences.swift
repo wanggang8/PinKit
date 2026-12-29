@@ -10,6 +10,7 @@ final class Preferences: ObservableObject {
   let history: HistoryService
   #if DEBUG
     weak var shortcutHintView: NSView?
+    let shortcutAnchors = NSMapTable<NSString, NSView>.strongToWeakObjects()
   #endif
   @Published private(set) var bindings: [Command: Shortcut] = [:]
   @Published var quick: Bool {
@@ -247,6 +248,9 @@ struct SettingsView: View {
                 } label: {
                   Text(title).lineLimit(1).frame(width: 94)
                 }
+                #if DEBUG
+                  .background(ShortcutAnchor(settings: settings, command: command))
+                #endif
                 .focusable()
                 .onKeyPress(.space, phases: .down) { _ in
                   Task { @MainActor in settings.toggleRecording(command) }
@@ -273,7 +277,7 @@ struct SettingsView: View {
           )
           .font(.callout).foregroundStyle(Color.supportingText)
           #if DEBUG
-            .background(ShortcutHintAnchor(settings: settings))
+            .background(ShortcutAnchor(settings: settings))
           #endif
         }.padding(.horizontal, 3)
       }
@@ -360,11 +364,16 @@ extension NSWindow {
 }
 
 #if DEBUG
-  private struct ShortcutHintAnchor: NSViewRepresentable {
+  private struct ShortcutAnchor: NSViewRepresentable {
     let settings: Preferences
+    var command: Command?
     func makeNSView(context: Context) -> NSView {
       let view = NSView()
-      settings.shortcutHintView = view
+      if let command {
+        settings.shortcutAnchors.setObject(view, forKey: command.rawValue as NSString)
+      } else {
+        settings.shortcutHintView = view
+      }
       return view
     }
     func updateNSView(_ view: NSView, context: Context) {}

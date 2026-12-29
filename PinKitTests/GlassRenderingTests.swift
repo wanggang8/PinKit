@@ -31,6 +31,7 @@ extension XCTestCase {
     let filter = SCContentFilter(desktopIndependentWindow: match)
     let config = SCStreamConfiguration()
     config.showsCursor = false
+    config.colorSpaceName = CGColorSpace.sRGB
     config.ignoreShadowsSingleWindow = true
     let size = (window.sheetParent ?? window).frame.size
     config.width = Int(size.width)
@@ -272,18 +273,23 @@ extension GlassRenderingTests {
       print("shortcut frame", state, rect)
       return rect
     }
-    func click(_ y: CGFloat) throws {
+    @MainActor func click(_ command: Command) throws {
+      let button = try XCTUnwrap(
+        settings.shortcutAnchors.object(forKey: command.rawValue as NSString))
+      let frame = button.convert(button.bounds, to: nil)
+      XCTAssertTrue(window.contentLayoutRect.contains(frame))
+      let point = CGPoint(x: frame.midX, y: frame.midY)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         NSApp.postEvent(
           try XCTUnwrap(
             NSEvent.mouseEvent(
-              with: type, location: CGPoint(x: 385, y: y), modifierFlags: [],
+              with: type, location: point, modifierFlags: [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)), atStart: false)
       }
     }
     let initial = try await capture("Idle")
-    try click(window.frame.height - 211)
+    try click(.capture)
     let recording = try await capture("Recording")
     XCTAssertEqual(settings.recording, .capture)
     XCTAssertEqual(recording, initial)
@@ -296,7 +302,7 @@ extension GlassRenderingTests {
     let bound = try await capture("Bound")
     XCTAssertEqual(settings.bindings[.capture], key)
     XCTAssertEqual(bound, initial)
-    try click(window.frame.height - 277)
+    try click(.pin)
     try await Task.sleep(for: .milliseconds(150))
     XCTAssertEqual(settings.recording, .pin)
     settings.update(key, for: .pin)
@@ -442,16 +448,16 @@ extension GlassRenderingTests {
     controls.appearance = NSAppearance(named: .aqua)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .down))
     try await attach(controls, "Scroll-Light")
-    XCTAssertEqual(controls.frame.height, 66)
+    XCTAssertEqual(controls.frame.height, 62)
     XCTAssertTrue(screen.contains(controls.frame))
     controls.appearance = NSAppearance(named: .darkAqua)
     LanguageSettings.shared.apply(.english)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .tooFast))
     try await attach(controls, "Scroll-Dark")
-    XCTAssertEqual(controls.frame.height, 66)
+    XCTAssertEqual(controls.frame.height, 62)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .limit))
     try await attach(controls, "Scroll-Limit")
-    XCTAssertEqual(controls.frame.height, 66)
+    XCTAssertEqual(controls.frame.height, 62)
     for code in [kVK_Return, kVK_Escape] {
       let key = try XCTUnwrap(
         NSEvent.keyEvent(

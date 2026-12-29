@@ -224,11 +224,14 @@ extension XCTestCase {
       defer { window.close() }
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(180))
-      try click(window, at: CGPoint(x: 385, y: window.frame.height - 211))
+      let capture = try XCTUnwrap(
+        prefs.shortcutAnchors.object(forKey: Command.capture.rawValue as NSString))
+      let button = capture.convert(capture.bounds, to: nil)
+      try click(window, at: CGPoint(x: button.midX, y: button.midY))
       try await Task.sleep(for: .milliseconds(100))
       XCTAssertEqual(prefs.recording, .capture)
       for target in [Command.scroll, .capture] {
-        let before = window.firstResponder
+        let before = try XCTUnwrap(prefs.recording)
         try key(
           kVK_Tab, target == .scroll ? "\t" : "\u{19}", in: window,
           flags: target == .scroll ? [] : .shift
@@ -236,10 +239,11 @@ extension XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(prefs.recording)
         XCTAssertNotNil(window.firstResponder)
-        XCTAssertFalse(before === window.firstResponder)
+        // SwiftUI can reuse the responder. Space must start recording the newly focused command.
         try key(kVK_Space, " ", in: window)
         try await Task.sleep(for: .milliseconds(120))
         XCTAssertEqual(prefs.recording, target)
+        XCTAssertNotEqual(prefs.recording, before)
       }
       try key(kVK_Escape, "\u{1b}", in: window)
       XCTAssertNil(prefs.recording)
@@ -587,8 +591,11 @@ extension PanelInteractionTests {
         XCTAssertEqual(board.writes, count)
         switch choice {
         case .click, .optionClick:
+          let id = try XCTUnwrap(panel.model.selected)
+          try await waitUntil { panel.model.rowFrames[id]?.isEmpty == false && panel.isKeyWindow }
+          let row = try XCTUnwrap(panel.model.rowFrames[id])
           try click(
-            panel, at: CGPoint(x: 125, y: panel.frame.height - 147),
+            panel, at: CGPoint(x: row.midX, y: panel.frame.height - row.midY),
             flags: choice == .click ? [] : .option)
         case .enter, .optionEnter:
           try key(kVK_Return, "\r", in: panel, flags: choice == .enter ? [] : .option)
