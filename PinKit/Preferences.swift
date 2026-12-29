@@ -8,6 +8,9 @@ final class Preferences: ObservableObject {
   private let defaults: UserDefaults
   let shortcut = GlobalShortcut()
   let history: HistoryService
+  #if DEBUG
+    var shortcutHintFrame: CGRect?
+  #endif
   @Published private(set) var bindings: [Command: Shortcut] = [:]
   @Published var quick: Bool {
     didSet { defaults.set(quick, forKey: "quickCopy") }
@@ -269,6 +272,13 @@ struct SettingsView: View {
               : tr("点按键位可修改。打开历史不会自动开启记录。")
           )
           .font(.callout).foregroundStyle(Color.supportingText)
+          #if DEBUG
+            .onGeometryChange(for: CGRect.self) {
+              $0.frame(in: .global)
+            } action: {
+              settings.shortcutHintFrame = $0
+            }
+          #endif
         }.padding(.horizontal, 3)
       }
       HStack {

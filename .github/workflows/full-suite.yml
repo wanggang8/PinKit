@@ -47,7 +47,7 @@ jobs:
           for case in json.loads((source / "manifest.json").read_text()):
               for item in case["attachments"]:
                   name = item["suggestedHumanReadableName"].split("_")[0]
-                  if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy"}:
+                  if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy", "Settings-Light", "Settings-Dark", "ClipboardOptions"}:
                       image = source / item["exportedFileName"]
                       image.rename(target / (name + ".png"))
           PY

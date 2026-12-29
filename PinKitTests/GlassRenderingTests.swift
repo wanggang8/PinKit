@@ -191,11 +191,20 @@ final class GlassRenderingTests: XCTestCase {
     let prefs = SettingsWindow(settings)
     defer { prefs.close() }
     prefs.appearance = NSAppearance(named: .aqua)
+    @MainActor func checkShortcutHint(_ image: CGImage, name: String) throws {
+      let root = try XCTUnwrap(prefs.contentView)
+      let frame = try XCTUnwrap(settings.shortcutHintFrame)
+      XCTAssertTrue(root.bounds.contains(frame))
+      let y = image.height - Int(root.bounds.height)
+      try checkHint(
+        image, x: Int(frame.minX)...Int(frame.maxX),
+        y: (y + Int(frame.minY))...(y + Int(frame.maxY)), name: name)
+    }
     let prefsImage = try await attach(prefs, "Settings-Light")
-    try checkHint(prefsImage, x: 19...339, y: 447...465, name: "Settings-Light")
+    try checkShortcutHint(prefsImage, name: "Settings-Light")
     prefs.appearance = NSAppearance(named: .darkAqua)
     let darkPrefs = try await attach(prefs, "Settings-Dark")
-    try checkHint(darkPrefs, x: 19...339, y: 447...465, name: "Settings-Dark")
+    try checkShortcutHint(darkPrefs, name: "Settings-Dark")
     settings.historyVisible = true
     prefs.appearance = NSAppearance(named: .darkAqua)
     try await attach(prefs, "Privacy-Dark")

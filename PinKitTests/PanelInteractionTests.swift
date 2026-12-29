@@ -122,9 +122,18 @@ extension XCTestCase {
       try await waitUntil { window.attachedSheet?.isKeyWindow == true }
       let options = try XCTUnwrap(window.attachedSheet)
       if #available(macOS 14.4, *) { try await attach(options, "ClipboardOptions") }
-      try click(options, at: CGPoint(x: 370, y: options.frame.height - 76))
+      @MainActor func clickOption(_ id: String) throws {
+        let frame = try XCTUnwrap(prefs.history.optionFrames[id])
+        let root = try XCTUnwrap(options.contentView)
+        XCTAssertTrue(root.bounds.contains(frame))
+        try click(options, at: CGPoint(x: frame.midX, y: root.bounds.height - frame.midY))
+      }
+      try clickOption("files")
+      try await waitUntil { prefs.history.policy.files == true }
+      XCTAssertNotEqual(prefs.history.policy.rapid, true)
+      try clickOption("rapid")
       try await waitUntil { prefs.history.policy.rapid == true }
-      try click(options, at: CGPoint(x: 367, y: options.frame.height - 181))
+      try clickOption("remove-com.apple.safari")
       try await waitUntil { prefs.history.policy.exclusions == ["com.apple.textedit"] }
       try click(options, at: CGPoint(x: 365, y: 32))
       try await waitUntil { window.attachedSheet == nil }

@@ -188,6 +188,23 @@ private struct PermissionSettings: View {
   }
 }
 
+extension View {
+  @MainActor fileprivate func clipboardControl(_ name: String, in history: HistoryService)
+    -> some View
+  {
+    let control = accessibilityIdentifier(name)
+    #if DEBUG
+      return control.onGeometryChange(for: CGRect.self) {
+        $0.frame(in: .named("clipboardOptions"))
+      } action: {
+        history.optionFrames[name] = $0
+      }
+    #else
+      return control
+    #endif
+  }
+}
+
 private struct ClipboardOptions: View {
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var history: HistoryService
@@ -199,12 +216,14 @@ private struct ClipboardOptions: View {
       SettingsRow("doc.on.doc", tr("记录文件路径"), tr("只记录本机路径，不保存文件内容。移动或删除后可能无法复制。")) {
         settingSwitch(
           tr("记录文件路径"),
-          Binding(get: { history.policy.files == true }, set: { history.policy.files = $0 }))
+          Binding(get: { history.policy.files == true }, set: { history.policy.files = $0 })
+        ).clipboardControl("files", in: history)
       }
       SettingsRow("bolt", tr("快速连续复制"), tr("更频繁地检查剪贴板，会增加耗电。")) {
         settingSwitch(
           tr("快速连续复制"),
-          Binding(get: { history.policy.rapid == true }, set: { history.policy.rapid = $0 }))
+          Binding(get: { history.policy.rapid == true }, set: { history.policy.rapid = $0 })
+        ).clipboardControl("rapid", in: history)
       }
       HStack {
         Text(tr("排除应用")).fontWeight(.medium)
@@ -231,7 +250,8 @@ private struct ClipboardOptions: View {
               history.policy.excluded = ids.filter { $0 != id }.joined(separator: ", ")
             } label: {
               Image(systemName: "minus.circle")
-            }.buttonStyle(.plain).accessibilityLabel(tr("移除排除项 %@", id))
+            }.buttonStyle(.plain).accessibilityLabel(tr("移除排除项 %@", id)).clipboardControl(
+              "remove-" + id, in: history)
           }.padding(.vertical, 3)
         }.frame(height: 128)
       }
@@ -243,7 +263,7 @@ private struct ClipboardOptions: View {
         Spacer()
         Button(tr("完成")) { dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
       }
-    }.padding(20).frame(width: 410)
+    }.padding(20).frame(width: 410).coordinateSpace(name: "clipboardOptions")
   }
 
   private func chooseApplication() {

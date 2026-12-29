@@ -33,6 +33,9 @@ struct HistoryPolicy: Codable, Equatable {
 }
 
 @MainActor final class HistoryService: NSObject, ObservableObject {
+  #if DEBUG
+    var optionFrames: [String: CGRect] = [:]
+  #endif
   let store: HistoryStore
   let clipboard: Clipboard
   let smartPaste: SmartPaste
