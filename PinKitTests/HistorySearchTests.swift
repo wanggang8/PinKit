@@ -258,13 +258,14 @@ extension HistorySearchTests {
         window.onClose = { done.fulfill() }
         let writes = board.writes
         window.model.query = "needle"
-        XCTAssertNotNil(window.model.searchTask)
+        let search = try XCTUnwrap(window.model.searchTask)
         if useNumber {
           try self.press(19, "2", in: window, flags: .command)
         } else {
           try self.press(125, "\u{f701}", in: window)
           try self.press(36, "\r", in: window)
         }
+        await search.value
         await self.fulfillment(of: [done], timeout: 1)
         XCTAssertEqual(board.writes, writes + 1)
         XCTAssertTrue(board.text == older)
