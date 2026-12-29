@@ -127,7 +127,9 @@ enum HistoryFilter: String, CaseIterable {
         })
     }
     let bytes = candidates.reduce(0) { $0 + $1.preview.utf8.count }
-    if bytes <= Self.synchronousSearchBytes, !candidates.contains(where: \.truncated) {
+    if candidates.count <= 100, bytes <= Self.synchronousSearchBytes,
+      !candidates.contains(where: \.truncated)
+    {
       var hits: [String: HistoryMatch] = [:]
       for row in candidates { hits[row.id] = HistoryMatch.find(query, row: row) }
       show(hits)
@@ -138,7 +140,9 @@ enum HistoryFilter: String, CaseIterable {
     searchTask = Task { [self, query] in
       do {
         let hits = try await history.store.search(query, in: candidates) { [weak self] hits in
-          guard let self, !Task.isCancelled, active else { return }
+          guard let self, !Task.isCancelled, active, pendingCopy == nil, pendingStep == 0 else {
+            return
+          }
           matches = hits
           results = candidates.filter { hits[$0.id] != nil }
           if !results.contains(where: { $0.id == selected }) { selected = results.first?.id }
@@ -146,7 +150,11 @@ enum HistoryFilter: String, CaseIterable {
         try Task.checkCancellation()
         show(hits)
       } catch {
-        if !Task.isCancelled { failure = error }
+        if !Task.isCancelled {
+          pendingStep = 0
+          pendingCopy = nil
+          failure = error
+        }
       }
       if !Task.isCancelled { searchTask = nil }
     }
@@ -233,7 +241,8 @@ enum HistoryFilter: String, CaseIterable {
         && (results.isEmpty || pendingStep != 0 || (delta > 0 && selected == results.last?.id)))
     {
       pendingCopy = nil
-      pendingStep = max(0, pendingStep + delta)
+      let currentIndex = results.firstIndex(where: { $0.id == selected }) ?? 0
+      pendingStep = max(0, (pendingStep == 0 ? currentIndex : pendingStep) + delta)
       return
     }
     pointer = NSEvent.mouseLocation

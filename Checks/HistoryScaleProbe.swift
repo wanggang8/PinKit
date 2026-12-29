@@ -35,7 +35,7 @@ import Foundation
           if first == nil && hits[rows[0].id] != nil { first = now() - t }
         }
         head.append(now() - t)
-        fast.append(first!)
+        fast.append(first ?? (now() - t))
         start = now()
         let b = try await store.search("TAILKEY-99", in: rows)
         tail.append(now() - start)

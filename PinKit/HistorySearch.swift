@@ -130,13 +130,14 @@ extension HistoryStore {
       try Task.checkCancellation()
       if let match = HistoryMatch.literal(query, in: row.preview) { hits[row.id] = match }
     }
-    if !hits.isEmpty { await partial?(hits) }
+    let hasDeepSearch = rows.contains { $0.textLength > 65_536 }
+    if !hits.isEmpty, hasDeepSearch || rows.count > 100 { await partial?(hits) }
     let remaining = rows.filter { $0.truncated && hits[$0.id] == nil }
     if !remaining.isEmpty {
       try Task.checkCancellation()
       let indexed = try await indexedHits(query)
       for row in remaining { hits[row.id] = indexed[row.id] }
-      if !indexed.isEmpty { await partial?(hits) }
+      if !indexed.isEmpty, hasDeepSearch || rows.count > 100 { await partial?(hits) }
     }
     for row in rows where hits[row.id] == nil {
       try Task.checkCancellation()

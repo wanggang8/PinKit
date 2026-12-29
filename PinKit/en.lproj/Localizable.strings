@@ -17,7 +17,6 @@
 "拾屏设置" = "PinKit Settings";
 "%@快捷键未生效。%@" = "%@ shortcut inactive. %@";
 "%@：%@" = "%@: %@";
-"仅存本机，最多 100 条或 200 MiB。关闭记录会保留已有内容。" = "Local only. Up to 100 items or 200 MiB. Turning off recording keeps existing items.";
 "记录截图（复制、保存和贴出选区）" = "Keep screenshots I copy, save or pin";
 "记录其他复制内容（文字、识字结果、普通图片）" = "Keep other copies (text, OCR results and images)";
 "包含其他应用的剪贴板内容" = "Include copies from other apps";
@@ -323,7 +322,6 @@
 "记录范围" = "What to keep";
 "选项…" = "Options…";
 "默认保留收藏。清理后无法撤销，不影响剪贴板、已保存文件和贴图。" = "Favorites are kept by default. This can’t be undone. Your clipboard, files and pins won’t change.";
-"仅保存在本机，最多 100 条或 200 MiB。" = "Stored on this Mac only. Up to 100 items or 200 MiB.";
 "请在系统设置中允许粘贴，再重新检查。" = "Allow pasting in System Settings.";
 "当前仅复制。请在系统设置中按应用授权。" = "Copy only. Allow access to specific apps in Settings.";
 "应用已切换，滚动截图已停止。" = "App switched. Scrolling capture stopped.";

@@ -1,12 +1,19 @@
 name: Full macOS tests
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Isolated desktop
+        type: choice
+        default: macos-26-intel
+        options: [macos-26-intel, macos-26]
 
 permissions:
   contents: read
 
 jobs:
   desktop:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
