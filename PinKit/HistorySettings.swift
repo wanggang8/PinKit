@@ -238,13 +238,7 @@ private struct ClipboardOptions: View {
       } else {
         List(ids, id: \.self) { id in
           HStack {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-              Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(
-                width: 20, height: 20)
-              Text(FileManager.default.displayName(atPath: url.path)).lineLimit(1).help(id)
-            } else {
-              Text(id).lineLimit(1).truncationMode(.middle).help(id)
-            }
+            HistorySourceLabel(id: id, size: 20)
             Spacer()
             Button {
               history.policy.excluded = ids.filter { $0 != id }.joined(separator: ", ")

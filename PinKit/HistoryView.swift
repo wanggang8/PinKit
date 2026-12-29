@@ -429,23 +429,49 @@ private struct HistoryTextPreview: View {
   }
 }
 
-private struct HistorySourceLabel: View {
+private actor SourceIconCache {
+  static let shared = SourceIconCache()
+  private let cache = NSCache<NSURL, CGImage>()
+
+  init() { cache.countLimit = 64 }
+
+  func icon(for url: URL) -> CGImage? {
+    if let cached = cache.object(forKey: url as NSURL) { return cached }
+    guard !Task.isCancelled else { return nil }
+    // Icon Services may defer rendering until the first draw. Finish that work off the main actor.
+    let image = NSWorkspace.shared.icon(forFile: url.path)
+    var rect = CGRect(x: 0, y: 0, width: 40, height: 40)
+    guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+      let context = Renderer.bitmap(width: 40, height: 40)
+    else { return nil }
+    context.interpolationQuality = .high
+    context.draw(cg, in: CGRect(x: 0, y: 0, width: 40, height: 40))
+    guard let result = context.makeImage() else { return nil }
+    cache.setObject(result, forKey: url as NSURL)
+    return result
+  }
+}
+
+struct HistorySourceLabel: View {
   let id: String
+  var size: CGFloat = 14
+  @State private var icon: CGImage?
   @State private var app: URL?
+
   var body: some View {
-    Group {
-      if let app {
-        Label {
-          Text(app.deletingPathExtension().lastPathComponent)
-        } icon: {
-          Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(
-            width: 14, height: 14)
-        }
-      } else {
-        Text(verbatim: id)
+    HStack(spacing: 4) {
+      if let icon {
+        Image(decorative: icon, scale: 2).resizable().frame(width: size, height: size)
       }
-    }.lineLimit(1).help(id).task(id: id) {
+      Text(verbatim: app?.deletingPathExtension().lastPathComponent ?? id)
+        .lineLimit(1).truncationMode(.middle)
+    }.help(id).task(id: id, priority: .utility) {
+      icon = nil
       app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+      if let app {
+        let value = await SourceIconCache.shared.icon(for: app)
+        if !Task.isCancelled { icon = value }
+      }
     }
   }
 }
