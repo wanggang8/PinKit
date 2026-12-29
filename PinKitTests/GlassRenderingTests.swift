@@ -579,3 +579,69 @@ extension GlassRenderingTests {
     XCTAssertEqual(view.editor.selection?.marks.count, 1)
   }
 }
+
+extension GlassRenderingTests {
+  func testHistoryLibraryInBothLanguages() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    let clipboard = Clipboard(TestBoard())
+    let history = HistoryService(
+      defaults: defaults, clipboard: clipboard, store: HistoryStore(url: nil))
+    history.policy = HistoryPolicy(captures: true, copies: true)
+    defer {
+      history.stop()
+      defaults.removePersistentDomain(forName: name)
+      LanguageSettings.shared.apply(.system, preferred: ["zh"])
+    }
+    for (language, tag) in [(AppLanguage.chinese, "ZH"), (.english, "EN")] {
+      LanguageSettings.shared.apply(language)
+      try await history.store.clear()
+      let zh = language == .chinese
+      var note = Clip.text(zh ? "周五的跑步距离最长。" : "Friday was my longest run.")
+      note.source = "com.apple.TextEdit"
+      for item in [
+        Clip.text("#1B70F6"), .text("https://example.org/run"), .text("Weekly activity   42.6 km"),
+        note,
+      ] {
+        try await history.store.record(item)
+      }
+      let card = NSImage(size: NSSize(width: 640, height: 608))
+      card.lockFocus()
+      NSColor.white.setFill()
+      NSRect(origin: .zero, size: card.size).fill()
+      let ink = NSColor(srgbRed: 0.1, green: 0.19, blue: 0.35, alpha: 1)
+      let blue = NSColor(srgbRed: 0.10, green: 0.44, blue: 0.96, alpha: 1)
+      func label(_ value: String, _ x: Int, _ y: Int, _ size: CGFloat) {
+        (value as NSString).draw(
+          at: NSPoint(x: x, y: y),
+          withAttributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: ink,
+          ])
+      }
+      label(zh ? "本周跑量" : "Weekly distance", 46, 502, 32)
+      label("42.6 km", 43, 402, 78)
+      for (i, height) in [90, 130, 108, 152, 220, 120, 181].enumerated() {
+        let x = 48 + i * 80
+        (i == 4 ? blue : blue.withAlphaComponent(0.28)).setFill()
+        NSBezierPath(
+          roundedRect: NSRect(x: x, y: 158, width: 46, height: height), xRadius: 9, yRadius: 9
+        ).fill()
+        label(
+          (zh ? ["一", "二", "三", "四", "五", "六", "日"] : ["M", "T", "W", "T", "F", "S", "S"])[i],
+          x + 10, 105, 25)
+      }
+      label(zh ? "最长距离      周五  9.2 km" : "Longest run      Fri  9.2 km", 46, 38, 27)
+      card.unlockFocus()
+      let image = try XCTUnwrap(card.cgImage(forProposedRect: nil, context: nil, hints: nil))
+      try await history.store.record(Clip(kind: .capture, data: try Renderer.encodePNG(image)))
+      let rows = try await history.store.list()
+      try await history.store.star(XCTUnwrap(rows.first))
+      let panel = HistoryWindow(history: history, pins: PinBoard(clipboard: clipboard))
+      defer { panel.close() }
+      panel.appearance = NSAppearance(named: .darkAqua)
+      await panel.model.load()
+      try await attach(panel, "Library-" + tag)
+      XCTAssertEqual(panel.model.results.count, 5)
+    }
+  }
+}

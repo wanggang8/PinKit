@@ -7,12 +7,14 @@ enum HistoryFilter: String, CaseIterable {
   case captures = "截图"
   case images = "图片"
   case text = "文本"
+  case files = "文件"
   case stars = "收藏"
   func includes(_ row: HistoryRow) -> Bool {
     switch self {
     case .all: true
     case .captures: row.kind == .capture
-    case .images: row.kind != .text
+    case .images: row.kind.isImage
+    case .files: row.kind == .files
     case .text: row.kind == .text
     case .stars: row.star
     }
@@ -48,6 +50,14 @@ enum HistoryFilter: String, CaseIterable {
   @Published var filter: HistoryFilter = .all {
     didSet { if filter != oldValue { refreshSearch() } }
   }
+  @Published var source: String? {
+    didSet { if source != oldValue { refreshSearch() } }
+  }
+  @Published private(set) var pageSize = 100
+  func extendPage() {
+    if pageSize < results.count { pageSize += 100 }
+  }
+  @Published private(set) var sources: [String] = []
   private var revision = 0
   private var removal: Task<HistoryStore.Entry, Error>?
   private var pointer: CGPoint?
@@ -77,15 +87,22 @@ enum HistoryFilter: String, CaseIterable {
     searchTask?.cancel()
     searchTask = nil
     pointer = NSEvent.mouseLocation
-    let candidates = rows.filter(filter.includes)
+    pageSize = 100
+    let candidates = rows.filter { filter.includes($0) && (source == nil || $0.source == source) }
     func display(_ rows: [HistoryRow]) {
+      let shown = selected
       results = rows
       if pendingStep != 0, !rows.isEmpty {
         selected = rows[min(pendingStep, rows.count - 1)].id
+      } else if searchTask != nil, let shown, rows.contains(where: { $0.id == shown }) {
+        selected = shown
       } else if let preferred, rows.contains(where: { $0.id == preferred }) {
         selected = preferred
       } else {
         selected = rows.isEmpty ? nil : rows[min(fallbackIndex, rows.count - 1)].id
+      }
+      if let index = rows.firstIndex(where: { $0.id == selected }) {
+        pageSize = (index / 100 + 1) * 100
       }
       pendingStep = 0
       if let request = pendingCopy {
@@ -118,9 +135,14 @@ enum HistoryFilter: String, CaseIterable {
     }
     results = []
     selected = nil
-    searchTask = Task { [query] in
+    searchTask = Task { [self, query] in
       do {
-        let hits = try await history.store.search(query, in: candidates)
+        let hits = try await history.store.search(query, in: candidates) { [weak self] hits in
+          guard let self, !Task.isCancelled, active else { return }
+          matches = hits
+          results = candidates.filter { hits[$0.id] != nil }
+          if !results.contains(where: { $0.id == selected }) { selected = results.first?.id }
+        }
         try Task.checkCancellation()
         show(hits)
       } catch {
@@ -158,6 +180,7 @@ enum HistoryFilter: String, CaseIterable {
       let values = try await history.store.list()
       guard active, loading else { return }
       rows = values
+      sources = Set(values.compactMap(\.source)).sorted()
       refreshSearch(initialLoad: true)
     } catch {
       guard active, loading else { return }
@@ -188,7 +211,7 @@ enum HistoryFilter: String, CaseIterable {
 
   func confirm(index: Int? = nil, copyOnly: Bool = false) {
     guard active else { return }
-    if loading || searchTask != nil {
+    if loading || (searchTask != nil && !results.indices.contains(index ?? 0)) || pendingStep != 0 {
       pendingCopy = (index, copyOnly, history.clipboard.board.changeCount)
     } else {
       copyResult(at: index, copyOnly: copyOnly)
@@ -205,7 +228,10 @@ enum HistoryFilter: String, CaseIterable {
   }
 
   func step(_ delta: Int) {
-    if loading || searchTask != nil {
+    if loading
+      || (searchTask != nil
+        && (results.isEmpty || pendingStep != 0 || (delta > 0 && selected == results.last?.id)))
+    {
       pendingCopy = nil
       pendingStep = max(0, pendingStep + delta)
       return
@@ -214,7 +240,9 @@ enum HistoryFilter: String, CaseIterable {
     let list = results
     guard !list.isEmpty else { return }
     let i = list.firstIndex { $0.id == selected } ?? 0
-    selected = list[min(list.count - 1, max(0, i + delta))].id
+    let target = min(list.count - 1, max(0, i + delta))
+    if target >= pageSize { extendPage() }
+    selected = list[target].id
   }
 
   enum Action { case copy, pin, star, remove, edit, recognize, save }
@@ -250,12 +278,12 @@ enum HistoryFilter: String, CaseIterable {
       switch action {
       case .edit, .recognize:
         let before = initialCount ?? history.clipboard.board.changeCount
-        guard row.kind != .text else { return }
+        guard row.kind.isImage else { return }
         let clip = try await readClip()
         dismiss()
         if action == .edit { onEditImage(clip) } else { onRecognize(clip, before) }
       case .save:
-        guard row.kind != .text else { return }
+        guard row.kind.isImage else { return }
         let clip = try await readClip()
         dismiss()
         NSApp.activate(ignoringOtherApps: true)
@@ -263,7 +291,7 @@ enum HistoryFilter: String, CaseIterable {
           _ = try await pins.saves.perform { try await ImageOutput.save(clip.data) }
         } catch { notify(error.localizedDescription) }
       case .pin:
-        guard row.kind != .text else { return }
+        guard row.kind.isImage else { return }
         let clip = try await readClip()
         try pins.pin(clip)
         dismiss()
@@ -359,22 +387,56 @@ private struct Thumbnail: View {
 private struct HistoryTextPreview: View {
   let row: HistoryRow
   let model: HistoryModel
-  @State private var text: String?
+  @State private var page: HistoryPage?
+  @State private var offset: Int?
 
   var body: some View {
-    Group {
-      if let text {
-        MatchedHistoryText(text: text, ranges: model.matches[row.id]?.ranges ?? [])
+    VStack {
+      if let page {
+        MatchedHistoryText(text: page.text, ranges: page.ranges).id(page.bounds.location)
+        if page.total > HistoryPage.length {
+          HStack {
+            Button(tr("上一段")) { offset = max(0, page.bounds.location - HistoryPage.length) }
+              .disabled(page.bounds.location == 0)
+            Spacer()
+            Text(tr("复制保留全文")).foregroundStyle(Color.supportingText)
+            Spacer()
+            Button(tr("下一段")) { offset = NSMaxRange(page.bounds) }
+              .disabled(NSMaxRange(page.bounds) >= page.total)
+          }.font(.callout).controlSize(.small)
+        }
       } else {
         Text(row.title).lineLimit(3)
       }
-    }.task {
+    }.task(id: offset) {
       do {
-        let value = try await model.history.store.clip(row.id)
-        if !Task.isCancelled { text = value.text }
+        let value = try await model.history.store.preview(
+          row, offset: offset, matches: model.matches[row.id]?.ranges ?? [])
+        if !Task.isCancelled { page = value }
       } catch HistoryError.missing {
         if !Task.isCancelled { model.discardStale(row.id) }
       } catch { if !Task.isCancelled { model.failure = error } }
+    }
+  }
+}
+
+private struct HistorySourceLabel: View {
+  let id: String
+  @State private var app: URL?
+  var body: some View {
+    Group {
+      if let app {
+        Label {
+          Text(app.deletingPathExtension().lastPathComponent)
+        } icon: {
+          Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(
+            width: 14, height: 14)
+        }
+      } else {
+        Text(verbatim: id)
+      }
+    }.lineLimit(1).help(id).task(id: id) {
+      app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
     }
   }
 }
@@ -428,9 +490,31 @@ struct HistoryView: View {
       }
       .padding(.horizontal, 14).padding(.vertical, 7)
       .floatingControls(radius: 20)
-      HistoryFilterPicker(filter: $model.filter).id(LanguageSettings.locale)
+      HStack {
+        HistoryFilterPicker(filter: $model.filter).id(LanguageSettings.locale)
+        if !model.sources.isEmpty {
+          Menu {
+            Picker(tr("来源应用"), selection: $model.source) {
+              Text(tr("所有应用")).tag(String?.none)
+              ForEach(model.sources, id: \.self) { source in
+                Text(
+                  NSWorkspace.shared.urlForApplication(withBundleIdentifier: source)?
+                    .deletingPathExtension().lastPathComponent ?? source
+                ).tag(Optional(source))
+              }
+            }
+          } label: {
+            Label(
+              tr("来源应用"),
+              systemImage: model.source == nil
+                ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+            )
+            .labelStyle(.iconOnly)
+          }.fixedSize().help(model.source ?? tr("来源应用"))
+        }
+      }
       Divider()
-      if model.loading || model.searchTask != nil {
+      if model.loading || (model.searchTask != nil && results.isEmpty) {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if results.isEmpty {
         ContentUnavailableView {
@@ -448,7 +532,12 @@ struct HistoryView: View {
           ScrollViewReader { scroll in
             ScrollView {
               LazyVStack(spacing: 2) {
-                ForEach(results) { row in entry(row).id(row.id) }
+                ForEach(results.prefix(model.pageSize)) { row in entry(row).id(row.id) }
+                if results.count > model.pageSize {
+                  ProgressView().controlSize(.small).id(model.pageSize).onAppear {
+                    model.extendPage()
+                  }
+                }
               }
             }.onChange(of: model.selected, initial: true) { _, value in
               if let value { scroll.scrollTo(value) }
@@ -463,7 +552,7 @@ struct HistoryView: View {
           Divider()
           if let row = model.current {
             VStack(spacing: 8) {
-              if row.kind == .text {
+              if !row.kind.isImage {
                 HistoryTextPreview(row: row, model: model).id(model.query)
               } else {
                 Thumbnail(row: row, model: model, size: 620)
@@ -487,6 +576,9 @@ struct HistoryView: View {
             Text(tr("已从历史移除"))
             Button(tr("撤销")) { Task { await model.undo() } }
           } else if !results.isEmpty {
+            if model.searchTask != nil {
+              ProgressView().controlSize(.small).accessibilityLabel(tr("正在搜索全文"))
+            }
             Text(model.actionHint).foregroundStyle(Color.supportingText)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -529,9 +621,10 @@ struct HistoryView: View {
         model.submit(.copy, on: row, copyOnly: copyOnly)
       } label: {
         HStack {
-          if row.kind == .text {
-            Image(systemName: "text.alignleft").frame(width: 46).foregroundStyle(
-              Color.supportingText)
+          if !row.kind.isImage {
+            Image(systemName: row.kind == .files ? "doc.on.doc" : row.format.icon).frame(width: 46)
+              .foregroundStyle(
+                Color.supportingText)
           } else {
             Thumbnail(row: row, model: model, size: 100).frame(width: 46, height: 34)
               .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -548,7 +641,13 @@ struct HistoryView: View {
               Text(
                 row.updated.formatted(
                   .relative(presentation: .named).locale(LanguageSettings.locale)))
-              if row.kind != .text { Text("· " + row.dimensions) }
+              if let source = row.source {
+                HistorySourceLabel(id: source)
+              } else if row.kind.isImage {
+                Text("· " + row.dimensions)
+              } else if row.format != .plain {
+                Text("· " + row.format.name)
+              }
             }.font(.caption).foregroundStyle(Color.supportingText).lineLimit(1)
           }
           Spacer(minLength: 0)
@@ -557,7 +656,7 @@ struct HistoryView: View {
         .accessibilityAddTraits(model.selected == row.id ? .isSelected : [])
         .accessibilityHint(model.willPaste(row) ? tr("粘贴到原输入框，⌥ 仅复制") : tr("复制并关闭"))
         .help(model.willPaste(row) ? tr("粘贴到原输入框，⌥ 仅复制") : tr("复制并关闭"))
-      if row.kind != .text { icon("pin", tr("直接贴图"), .pin, row) }
+      if row.kind.isImage { icon("pin", tr("直接贴图"), .pin, row) }
       icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
       icon("trash", tr("移除"), .remove, row)
     }.padding(.horizontal, 7)
@@ -566,7 +665,7 @@ struct HistoryView: View {
         in: RoundedRectangle(cornerRadius: 8)
       )
       .contextMenu {
-        if row.kind != .text {
+        if row.kind.isImage {
           Button(tr("重新标注")) { model.submit(.edit, on: row) }
           Button(tr("识别文字")) { model.submit(.recognize, on: row) }
           Button(tr("保存 PNG…")) { model.submit(.save, on: row) }

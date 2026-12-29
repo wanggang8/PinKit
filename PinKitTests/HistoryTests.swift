@@ -211,12 +211,12 @@ extension HistoryTests {
 
   func testDefaultRetentionAndInvalidatedSelection() async throws {
     let db = HistoryStore(url: nil)
-    for i in 0...100 { try await db.record(.text("test " + String(i))) }
+    for i in 0...1000 { try await db.record(.text("test " + String(i))) }
     let rows = try await db.list()
-    XCTAssertEqual(rows.count, 100)
-    XCTAssertEqual(rows.first?.title, "test 100")
+    XCTAssertEqual(rows.count, 1000)
+    XCTAssertEqual(rows.first?.title, "test 1000")
     XCTAssertEqual(rows.last?.title, "test 1")
-    try await db.record(.text("test 101"))
+    try await db.record(.text("test 1001"))
     let last = try XCTUnwrap(rows.last)
     do {
       try await db.star(last)

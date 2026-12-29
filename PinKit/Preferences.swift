@@ -27,9 +27,13 @@ final class Preferences: ObservableObject {
     defaults: UserDefaults = Preferences.appDefaults, clipboard: Clipboard = Clipboard(),
     store: HistoryStore? = nil
   ) {
-    let url = URL.applicationSupportDirectory.appending(path: "PinKit/History/history.sqlite")
+    let url = URL.applicationSupportDirectory.appending(path: "PinKit/History/library.sqlite")
+    let limits = HistoryPolicy.loadLimits(defaults)
     history = HistoryService(
-      defaults: defaults, clipboard: clipboard, store: store ?? HistoryStore(url: url))
+      defaults: defaults, clipboard: clipboard,
+      store: store
+        ?? HistoryStore(url: url, maxCount: limits.count, maxBytes: limits.bytes, days: limits.days)
+    )
     self.defaults = defaults
     quick = defaults.bool(forKey: "quickCopy")
     loadBindings()

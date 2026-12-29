@@ -6,8 +6,18 @@ struct HistoryPolicy: Codable, Equatable {
   var copies = false { didSet { if !copies { external = false } } }
   var external = false
   var rapid: Bool?
+  var files: Bool?
+  var screenshotSearch: Bool?
+  var limits: HistoryLimits?
   var paused = false
   var excluded = ""
+
+  static func loadLimits(_ defaults: UserDefaults) -> HistoryLimits {
+    guard let data = defaults.data(forKey: "historyPolicy"),
+      let value = try? JSONDecoder().decode(Self.self, from: data).limits, value.valid
+    else { return HistoryLimits() }
+    return value
+  }
 
   var enabled: Bool { captures || copies }
   var observes: Bool { !paused && external && copies }
@@ -17,7 +27,8 @@ struct HistoryPolicy: Codable, Equatable {
         .map(String.init))
   }
   func accepts(_ clip: Clip) -> Bool {
-    clip.canRecord && !paused && (clip.kind == .capture ? captures : copies)
+    clip.canRecord && !paused && (clip.kind != .files || files == true)
+      && (clip.kind == .capture ? captures : copies)
   }
 }
 
@@ -33,6 +44,45 @@ struct HistoryPolicy: Codable, Equatable {
   private var conversion: Task<Void, Never>?
   private var pending: ArraySlice<Task<Void, Never>> = []
   private var sleeping = false
+  private var indexing: Task<Void, Never>?
+  private var indexQueue = [String]()
+  private let recognizer = TextRecognizer()
+  var limits: HistoryLimits { policy.limits ?? HistoryLimits() }
+
+  func setLimits(_ limits: HistoryLimits) async throws {
+    await flush()
+    try await store.configure(limits)
+    policy.limits = limits
+  }
+
+  private func enqueueRecognition(_ id: String) {
+    if !indexQueue.contains(id) { indexQueue.append(id) }
+    guard indexing == nil else { return }
+    indexing = Task(priority: .utility) { [weak self] in
+      guard let self else { return }
+      defer { if !Task.isCancelled { indexing = nil } }
+      while !indexQueue.isEmpty && !Task.isCancelled {
+        let id = indexQueue.removeFirst()
+        do {
+          let clip = try await store.clip(id)
+          guard clip.kind == .capture && clip.recognized == nil else { continue }
+          let text = try await recognizer.recognize(clip)
+          try Task.checkCancellation()
+          try await store.indexCapture(id, text: text)
+        } catch is CancellationError { return } catch HistoryError.missing {
+          continue
+        } catch UtilityError.noText { continue } catch {
+          if !Task.isCancelled { problem = { tr("截图索引失败。%@", error.localizedDescription) } }
+        }
+      }
+    }
+  }
+
+  private func stopIndexing() {
+    indexing?.cancel()
+    indexing = nil
+    indexQueue.removeAll()
+  }
   private(set) var revision: UInt64 = 0
   var onClear: () -> Void = {}
   var onFailure: (String) -> Void = { _ in }
@@ -50,6 +100,7 @@ struct HistoryPolicy: Codable, Equatable {
       }
       var previous = oldValue
       previous.rapid = policy.rapid
+      previous.limits = policy.limits
       if previous == policy, timer == nil || canObserve {
         if let timer {
           burstUntil = nil
@@ -114,6 +165,7 @@ struct HistoryPolicy: Codable, Equatable {
     timer?.invalidate()
     timer = nil
     clipboard.exclusions = policy.exclusions
+    clipboard.recordFiles = policy.files == true
     restricted = false
     guard policy.observes, !sleeping else { return }
     guard canObserve else {
@@ -195,7 +247,12 @@ struct HistoryPolicy: Codable, Equatable {
       }
       guard !Task.isCancelled else { return }
       do {
-        try await store.record(clip, allowCaptures: captures)
+        let id = try await store.record(clip, allowCaptures: captures)
+        if let id, !Task.isCancelled, clip.kind == .capture, clip.indexableCapture,
+          policy.screenshotSearch == true
+        {
+          enqueueRecognition(id)
+        }
         problem = nil
       } catch is CancellationError {
         return
@@ -209,6 +266,7 @@ struct HistoryPolicy: Codable, Equatable {
     await pending.last?.value
   }
   private func cancelWrites() {
+    stopIndexing()
     cancelConversion()
     revision &+= 1
     for task in pending { task.cancel() }
@@ -226,6 +284,7 @@ struct HistoryPolicy: Codable, Equatable {
   }
 
   func stop() {
+    stopIndexing()
     smartPaste.invalidate()
     cancelConversion()
     stopObserving()

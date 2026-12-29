@@ -90,7 +90,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     clip: Clip, screen: NSScreen, offset: Int, clipboard: Clipboard,
     saves: SaveCoordinator = SaveCoordinator()
   ) throws {
-    guard clip.kind != .text else { throw CaptureError.render }
+    guard clip.kind.isImage else { throw CaptureError.render }
     let (source, pixels) = try Clip.source(clip.data)
     dimensions = "\(Int(pixels.width)) × \(Int(pixels.height))"
     let area = screen.visibleFrame

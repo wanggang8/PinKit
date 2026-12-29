@@ -7,6 +7,7 @@ struct HistorySettings: View {
   let close: () -> Void
   @State private var options = false
   @State private var cleanup = false
+  @State private var retention = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -51,9 +52,23 @@ struct HistorySettings: View {
                 }
               }.padding(.horizontal, 6)
             }
-            Text(history.policy.paused ? tr("记录已暂停，已有内容仍可使用。") : tr("仅保存在本机，最多 100 条或 200 MiB。"))
-              .font(.callout).foregroundStyle(Color.supportingText).fixedSize(
-                horizontal: false, vertical: true)
+            HStack {
+              Text(history.policy.paused ? tr("记录已暂停，已有内容仍可使用。") : history.limits.label)
+                .font(.callout).foregroundStyle(Color.supportingText).fixedSize(
+                  horizontal: false, vertical: true)
+              Spacer()
+              Button(tr("保留规则…")) { retention = true }.controlSize(.small)
+            }
+            if history.policy.captures {
+              SettingsRow("text.viewfinder", tr("搜索截图文字"), tr("仅在本机识别新截图。跳过带马赛克或遮挡的截图，关闭后保留已有索引。"))
+              {
+                settingSwitch(
+                  tr("搜索截图文字"),
+                  Binding(
+                    get: { history.policy.screenshotSearch == true },
+                    set: { history.policy.screenshotSearch = $0 }))
+              }
+            }
           }
           PermissionSettings(paste: history.smartPaste)
           if let issue = history.issue { Text(issue).foregroundStyle(Color.issueText) }
@@ -67,6 +82,7 @@ struct HistorySettings: View {
       }.padding(.horizontal, 20).padding(.vertical, 14)
     }
     .sheet(isPresented: $options) { ClipboardOptions(history: history) }
+    .sheet(isPresented: $retention) { RetentionSheet(history: history, limits: history.limits) }
     .sheet(isPresented: $cleanup) { ClearHistorySheet(history: history) }
   }
 }
@@ -180,6 +196,11 @@ private struct ClipboardOptions: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(tr("剪贴板选项")).font(.headline)
+      SettingsRow("doc.on.doc", tr("记录文件路径"), tr("只记录本机路径，不保存文件内容。移动或删除后可能无法复制。")) {
+        settingSwitch(
+          tr("记录文件路径"),
+          Binding(get: { history.policy.files == true }, set: { history.policy.files = $0 }))
+      }
       SettingsRow("bolt", tr("快速连续复制"), tr("更频繁地检查剪贴板，会增加耗电。")) {
         settingSwitch(
           tr("快速连续复制"),
@@ -264,5 +285,74 @@ private struct ClearHistorySheet: View {
         }
       }
     }.padding(20).frame(width: 380)
+  }
+}
+
+extension HistoryLimits {
+  var label: String {
+    let period = days == 0 ? tr("不限天数") : tr("%d 天", days)
+    return tr("本机保存 · %d 条 · %d MiB · %@", count, mebibytes, period)
+  }
+}
+
+private struct RetentionSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @ObservedObject var history: HistoryService
+  @State var limits: HistoryLimits
+  @State private var applying = false
+  @State private var confirm = false
+  @State private var error: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text(tr("历史保留规则")).font(.headline)
+      Form {
+        Picker(tr("最多保留"), selection: $limits.count) {
+          ForEach(HistoryLimits.counts, id: \.self) { Text(tr("%d 条", $0)).tag($0) }
+        }
+        Picker(tr("原始内容上限"), selection: $limits.mebibytes) {
+          ForEach(HistoryLimits.sizes, id: \.self) { size in
+            Text(verbatim: size >= 1024 ? "\(size/1024) GiB" : "\(size) MiB").tag(size)
+          }
+        }
+        Picker(tr("保留时间"), selection: $limits.days) {
+          ForEach(HistoryLimits.periods, id: \.self) { day in
+            Text(day == 0 ? tr("不限天数") : tr("%d 天", day)).tag(day)
+          }
+        }
+      }
+      Text(tr("按最近复制时间清理。收藏计入上限并始终保留，索引和缩略图另占空间。"))
+        .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.supportingText)
+      if let error { Text(error).foregroundStyle(Color.issueText) }
+      HStack {
+        Spacer()
+        Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+        Button(tr("应用")) {
+          let old = history.limits
+          if limits.count < old.count || limits.bytes < old.bytes
+            || (limits.days != 0 && (old.days == 0 || limits.days < old.days))
+          {
+            confirm = true
+          } else {
+            apply()
+          }
+        }.keyboardShortcut(.defaultAction).disabled(limits == history.limits)
+      }
+    }.disabled(applying).interactiveDismissDisabled(applying)
+      .padding(20).frame(width: 400)
+      .alert(tr("应用后将清理超出限制的未收藏记录，无法撤销。"), isPresented: $confirm) {
+        Button(tr("取消"), role: .cancel) {}
+        Button(tr("应用并清理"), role: .destructive) { apply() }
+      }
+  }
+  private func apply() {
+    applying = true
+    Task {
+      defer { applying = false }
+      do {
+        try await history.setLimits(limits)
+        dismiss()
+      } catch { self.error = error.localizedDescription }
+    }
   }
 }

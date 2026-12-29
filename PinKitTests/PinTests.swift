@@ -72,7 +72,7 @@ extension PinTests {
     let screen = try XCTUnwrap(NSScreen.main)
     let image = try sampleClip()
     let baseline = NSApp.windows.filter { $0 is PinWindow || $0 is CapturePanel }.count
-    let db = HistoryStore(url: nil)
+    let db = HistoryStore(url: nil, maxCount: 100)
     for full in [false, true] {
       if full {
         for index in 0..<100 { try await db.record(.text("fixture-\(index)")) }

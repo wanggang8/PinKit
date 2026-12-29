@@ -13,7 +13,7 @@ actor TextRecognizer {
 
   func recognize(_ clip: Clip) async throws -> String {
     try Task.checkCancellation()
-    guard clip.kind != .text else { throw CaptureError.render }
+    guard clip.kind.isImage else { throw CaptureError.render }
     let source = try Clip.source(clip.data).image
     guard CGImageSourceGetType(source) == UTType.png.identifier as CFString,
       CGImageSourceGetCount(source) == 1

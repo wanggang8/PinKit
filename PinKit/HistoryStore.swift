@@ -16,12 +16,15 @@ struct HistoryRow: Identifiable, Sendable {
         "截图 · %@",
         created.formatted(.dateTime.hour().minute().second().locale(LanguageSettings.locale)))
     case .image: tr("剪贴板图片")
-    case .text: preview
+    case .text, .files: preview
     }
   }
   let updated: Date
   let width: Int
   let height: Int
+  let source: String?
+  let format: HistoryFormat
+  let textLength: Int
   var star: Bool
   var dimensions: String { "\(width) × \(height)" }
 }
@@ -73,7 +76,7 @@ private final class Database {
       let i = Int32(index + 1)
       let rc: Int32
       switch value {
-      case .string(let s): rc = sqlite3_bind_text(statement, i, s, -1, transient)
+      case .string(let s): rc = sqlite3_bind_text(statement, i, s, Int32(s.utf8.count), transient)
       case .number(let n): rc = sqlite3_bind_int64(statement, i, Int64(n))
       case .time(let date): rc = sqlite3_bind_double(statement, i, date.timeIntervalSince1970)
       case .bytes(let bytes):
@@ -99,7 +102,7 @@ private struct Content {
   let digest: Data
 
   init(_ clip: Clip) throws {
-    if clip.kind == .text {
+    if !clip.kind.isImage {
       pixels = clip.data
     } else {
       let image = try clip.image()
@@ -125,38 +128,69 @@ actor HistoryStore {
     let star: Bool
   }
   private let url: URL?
-  private let maxCount: Int
-  private let maxBytes: Int
+  private let assets: HistoryAssets?
+  private var maxCount: Int
+  private var maxBytes: Int
+  private var days: Int
   private var connection: Database?
-  private var recentImage: (id: String, byteCount: Int)?
-  init(url: URL?, maxCount: Int = 100, maxBytes: Int = 200 * 1024 * 1024) {
+  private var staged: [String] = []
+  private var recentImage: (id: String, size: Int)?
+
+  init(url: URL?, maxCount: Int = 1000, maxBytes: Int = 500 * 1024 * 1024, days: Int = 30) {
     self.url = url
+    self.assets = url.map(HistoryAssets.init)
     self.maxCount = maxCount
     self.maxBytes = maxBytes
+    self.days = days
   }
 
   private func open() throws -> Database {
     if let connection { return connection }
     if let url {
       try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-        attributes: [.posixPermissions: 0o700])
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
     let db = try Database(url?.path ?? ":memory:")
     var version = 0
     try db.execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-    guard version <= 1 else { throw HistoryError.version }
-    if version == 0 {
-      try transaction(on: db) { db in
+    guard version == 0 || version == 2 else { throw HistoryError.version }
+    try db.execute("PRAGMA foreign_keys=ON")
+    try db.execute("PRAGMA secure_delete=ON")
+    try transaction(on: db) { db in
+      if version == 0 {
         try db.execute(
           """
           CREATE TABLE clips(
-            id TEXT PRIMARY KEY, kind INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL,
-            star INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
-            digest BLOB NOT NULL, payload BLOB NOT NULL)
+            seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind INTEGER NOT NULL,
+            created REAL NOT NULL, updated REAL NOT NULL, star INTEGER NOT NULL,
+            width INTEGER NOT NULL, height INTEGER NOT NULL, digest BLOB NOT NULL,
+            size INTEGER NOT NULL, asset TEXT NOT NULL, preview TEXT NOT NULL,
+            truncated INTEGER NOT NULL, source TEXT NOT NULL, format INTEGER NOT NULL, textLength INTEGER NOT NULL)
           """)
-        try db.execute("CREATE INDEX by_content ON clips(digest)")
-        try db.execute("PRAGMA user_version=1")
+        try db.execute("CREATE INDEX by_content ON clips(digest,width,height)")
+        try db.execute("CREATE INDEX by_recency ON clips(updated,seq)")
+        try db.execute("CREATE INDEX by_size ON clips(size)")
+        try db.execute(
+          """
+          CREATE TABLE bodies(seq INTEGER PRIMARY KEY REFERENCES clips(seq) ON DELETE CASCADE,
+            payload BLOB NOT NULL)
+          """)
+        try db.execute("CREATE VIRTUAL TABLE clip_search USING fts5(body,tokenize='trigram')")
+        try db.execute("CREATE TABLE retired(asset TEXT PRIMARY KEY)")
+        try db.execute(
+          """
+          CREATE TRIGGER remove_content AFTER DELETE ON clips BEGIN
+            DELETE FROM clip_search WHERE rowid=old.seq;
+            INSERT INTO retired SELECT old.asset WHERE old.asset!='';
+          END
+          """)
+        try db.execute("PRAGMA user_version=2")
+      }
+      if let assets {
+        var live = Set<String>()
+        try db.execute("SELECT asset FROM clips WHERE asset!=''") { live.insert(string($0, 0)) }
+        try assets.collect(except: live)
       }
     }
     connection = db
@@ -165,62 +199,114 @@ actor HistoryStore {
 
   private func transaction<T>(on db: Database, _ work: (Database) throws -> T) throws -> T {
     try db.execute("BEGIN IMMEDIATE")
+    var removed: [String] = []
+    let result: T
     do {
-      let result = try work(db)
+      result = try work(db)
+      try db.execute("SELECT asset FROM retired") { removed.append(string($0, 0)) }
+      if !removed.isEmpty { try db.execute("DELETE FROM retired") }
+      try Task.checkCancellation()
       try db.execute("COMMIT")
-      return result
     } catch {
       try db.execute("ROLLBACK")
+      defer { staged.removeAll() }
+      try assets?.remove(staged)
+      throw error
+    }
+    staged.removeAll()
+    try assets?.remove(removed)
+    return result
+  }
+
+  private func string(_ statement: OpaquePointer, _ index: Int32) -> String {
+    guard let p = sqlite3_column_text(statement, index) else { return "" }
+    return String(
+      decoding: UnsafeBufferPointer(start: p, count: Int(sqlite3_column_bytes(statement, index))),
+      as: UTF8.self)
+  }
+
+  func configure(_ limits: HistoryLimits) throws {
+    guard limits.valid else { throw HistoryError.capacity }
+    let prior = (maxCount, maxBytes, days)
+    (maxCount, maxBytes, days) = (limits.count, limits.bytes, limits.days)
+    do {
+      try transaction(on: open()) { db in
+        try expire(db)
+        try makeRoom(db, bytes: 0, evict: true, adding: 0)
+      }
+    } catch {
+      (maxCount, maxBytes, days) = prior
       throw error
     }
   }
 
+  private func expire(_ db: Database) throws {
+    guard days > 0 else { return }
+    try db.execute(
+      "DELETE FROM clips WHERE star=0 AND updated<?",
+      [.time(Date().addingTimeInterval(-Double(days) * 86400))])
+  }
+
   func list() throws -> [HistoryRow] {
+    let db = try open()
+    if days > 0 { try transaction(on: db) { try expire($0) } }
     var rows: [HistoryRow] = []
-    try open().execute(
+    try db.execute(
       """
-      SELECT id, kind, created, updated, star, width, height,
-       CASE WHEN kind=0 THEN substr(CAST(payload AS TEXT),1,4096) END, length(payload)
-      FROM clips ORDER BY updated DESC,rowid DESC LIMIT ?
-      """, [.number(maxCount)]
+      SELECT id,kind,created,updated,star,width,height,preview,truncated,source,format,textLength
+      FROM clips ORDER BY updated DESC,seq DESC
+      """
     ) { s in
-      guard let kind = Clip.Kind(rawValue: Int(sqlite3_column_int(s, 1))) else {
-        throw HistoryError.version
-      }
-      let created = Date(timeIntervalSince1970: sqlite3_column_double(s, 2))
-      let preview = kind == .text ? String(cString: sqlite3_column_text(s, 7)) : ""
+      guard let kind = Clip.Kind(rawValue: Int(sqlite3_column_int(s, 1))),
+        let format = HistoryFormat(rawValue: Int(sqlite3_column_int(s, 10)))
+      else { throw HistoryError.version }
+      let source = string(s, 9)
       rows.append(
         HistoryRow(
-          id: String(cString: sqlite3_column_text(s, 0)), kind: kind, preview: preview,
-          truncated: kind == .text && sqlite3_column_int(s, 8) > preview.utf8.count,
-          created: created,
+          id: string(s, 0), kind: kind, preview: string(s, 7),
+          truncated: sqlite3_column_int(s, 8) != 0,
+          created: Date(timeIntervalSince1970: sqlite3_column_double(s, 2)),
           updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 3)),
           width: Int(sqlite3_column_int(s, 5)), height: Int(sqlite3_column_int(s, 6)),
-          star: sqlite3_column_int(s, 4) != 0))
+          source: source.isEmpty ? nil : source, format: format,
+          textLength: Int(sqlite3_column_int64(s, 11)), star: sqlite3_column_int(s, 4) != 0))
     }
     return rows
   }
 
   func clip(_ id: String) throws -> Clip {
     let clip = try entry(id, in: open()).clip
-    if clip.kind != .text { recentImage = (id, clip.data.count) }
+    if clip.kind.isImage { recentImage = (id, clip.data.count) }
     return clip
   }
 
   private func entry(_ id: String, in db: Database) throws -> Entry {
     var result: Entry?
     try db.execute(
-      "SELECT kind,created,payload,updated,star FROM clips WHERE id=?", [.string(id)]
+      """
+      SELECT kind,created,updated,star,source,asset,payload,
+        CASE WHEN kind IN (1,2) THEN (SELECT body FROM clip_search WHERE rowid=c.seq) END
+      FROM clips c LEFT JOIN bodies USING(seq) WHERE id=?
+      """, [.string(id)]
     ) { s in
-      guard let kind = Clip.Kind(rawValue: Int(sqlite3_column_int(s, 0))),
-        let bytes = sqlite3_column_blob(s, 2)
-      else { throw HistoryError.version }
+      guard let kind = Clip.Kind(rawValue: Int(sqlite3_column_int(s, 0))) else {
+        throw HistoryError.version
+      }
+      let data: Data
+      if kind.isImage, let assets {
+        data = try assets.read(string(s, 5))
+      } else {
+        guard let p = sqlite3_column_blob(s, 6) else { throw HistoryError.version }
+        data = Data(bytes: p, count: Int(sqlite3_column_bytes(s, 6)))
+      }
+      let source = string(s, 4)
+      let recognized = string(s, 7)
       let clip = Clip(
-        kind: kind, data: Data(bytes: bytes, count: Int(sqlite3_column_bytes(s, 2))),
-        created: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)))
+        kind: kind, data: data, created: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
+        source: source.isEmpty ? nil : source, recognized: recognized.isEmpty ? nil : recognized)
       result = Entry(
-        id: id, clip: clip, updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 3)),
-        star: sqlite3_column_int(s, 4) != 0)
+        id: id, clip: clip, updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 2)),
+        star: sqlite3_column_int(s, 3) != 0)
     }
     guard let result else { throw HistoryError.missing }
     return result
@@ -228,71 +314,77 @@ actor HistoryStore {
 
   func thumbnail(_ id: String, size: Int) throws -> CGImage {
     try Task.checkCancellation()
-    return try entry(id, in: open()).clip.image(maxSize: size)
+    guard let assets else { return try clip(id).image(maxSize: size) }
+    var key: String?
+    try open().execute("SELECT asset FROM clips WHERE id=? AND asset!=''", [.string(id)]) {
+      key = string($0, 0)
+    }
+    guard let key else { throw HistoryError.missing }
+    return try Clip(kind: .image, data: assets.read(key, size: size)).image(maxSize: size)
   }
 
-  private func makeRoom(_ db: Database, bytes: Int, evict: Bool) throws {
-    var count = 0
-    var total = 0
-    try db.execute("SELECT count(*),coalesce(sum(length(payload)),0) FROM clips") { s in
-      count = Int(sqlite3_column_int(s, 0))
-      total = Int(sqlite3_column_int64(s, 1))
+  private func makeRoom(_ db: Database, bytes: Int, evict: Bool, adding: Int = 1) throws {
+    var count = adding
+    var total = bytes
+    try db.execute("SELECT count(*),coalesce(sum(size),0) FROM clips") { s in
+      count += Int(sqlite3_column_int(s, 0))
+      total += Int(sqlite3_column_int64(s, 1))
     }
-    while count >= maxCount || total + bytes > maxBytes {
-      var victim: String?
-      var length = 0
-      if evict {
-        try db.execute(
-          "SELECT id,length(payload) FROM clips WHERE star=0 ORDER BY updated,rowid LIMIT 1"
-        ) { s in
-          victim = String(cString: sqlite3_column_text(s, 0))
-          length = Int(sqlite3_column_int(s, 1))
-        }
+    guard count > maxCount || total > maxBytes else { return }
+    guard evict else { throw HistoryError.capacity }
+    var victims = [Int]()
+    try db.execute("SELECT seq,size FROM clips WHERE star=0 ORDER BY updated,seq") { s in
+      if count > maxCount || total > maxBytes {
+        victims.append(Int(sqlite3_column_int64(s, 0)))
+        total -= Int(sqlite3_column_int64(s, 1))
+        count -= 1
       }
-      guard let victim else { throw HistoryError.capacity }
-      try db.execute("DELETE FROM clips WHERE id=?", [.string(victim)])
-      count -= 1
-      total -= length
     }
+    guard count <= maxCount && total <= maxBytes else { throw HistoryError.capacity }
+    for seq in victims { try db.execute("DELETE FROM clips WHERE seq=?", [.number(seq)]) }
   }
 
-  private func refreshRecentImage(_ value: Clip) throws -> Bool {
-    guard value.kind != .text, let recentImage, recentImage.byteCount == value.data.count,
-      let db = connection
-    else { return false }
-    return try transaction(on: db) { db in
-      try db.execute(
-        "UPDATE clips SET updated=? WHERE id=? AND kind=? AND payload=?",
-        [.time(Date()), .string(recentImage.id), .number(value.kind.rawValue), .bytes(value.data)])
-      try Task.checkCancellation()
-      return db.affected != 0
-    }
-  }
-
-  func record(_ value: Clip, allowCaptures: Bool = true) throws {
+  @discardableResult
+  func record(_ value: Clip, allowCaptures: Bool = true) throws -> String? {
     guard value.canRecord, !value.data.isEmpty, allowCaptures || value.kind != .capture else {
-      return
+      return nil
     }
     guard value.data.count <= maxBytes else { throw HistoryError.capacity }
     try Task.checkCancellation()
-    if try refreshRecentImage(value) { return }
+    if value.kind.isImage, let recentImage, recentImage.size == value.data.count {
+      let reused = try transaction(on: open()) { db in
+        let existing: Entry
+        do { existing = try entry(recentImage.id, in: db) } catch HistoryError.missing {
+          return false
+        }
+        guard existing.clip.kind == value.kind, existing.clip.data == value.data else {
+          return false
+        }
+        try db.execute(
+          "UPDATE clips SET updated=?,source=? WHERE id=?",
+          [
+            .time(Date()), .string(value.source ?? existing.clip.source ?? ""),
+            .string(existing.id),
+          ])
+        return true
+      }
+      if reused { return recentImage.id }
+    }
     let content = try Content(value)
-    try Task.checkCancellation()
     let recorded = try transaction(on: open()) { db -> String? in
+      try expire(db)
       var matches: [String] = []
       try db.execute(
         "SELECT id FROM clips WHERE digest=? AND width=? AND height=?",
         [.bytes(content.digest), .number(content.width), .number(content.height)]
-      ) {
-        matches.append(String(cString: sqlite3_column_text($0, 0)))
-      }
+      ) { matches.append(string($0, 0)) }
       for id in matches {
         let existing = try entry(id, in: db)
         let old = existing.clip
+        guard old.kind == value.kind || (old.kind.isImage && value.kind.isImage) else { continue }
         if try old.data != value.data && Content(old).pixels != content.pixels { continue }
         guard old.kind != .capture || allowCaptures else { return nil }
         if value.kind == .capture && (old.kind != .capture || old.data != value.data) {
-          // Replace the imported file too. Pixel equality says nothing about PNG metadata.
           try db.execute("DELETE FROM clips WHERE id=?", [.string(id)])
           var replacement = value
           if old.kind == .capture { replacement.created = old.created }
@@ -300,31 +392,109 @@ actor HistoryStore {
             Entry(id: id, clip: replacement, updated: Date(), star: existing.star),
             content: content, into: db, evict: true)
         } else {
-          try db.execute("UPDATE clips SET updated=? WHERE id=?", [.time(Date()), .string(id)])
+          try db.execute(
+            "UPDATE clips SET updated=?,source=? WHERE id=?",
+            [.time(Date()), .string(value.source ?? old.source ?? ""), .string(id)])
         }
-        try Task.checkCancellation()
         return id
       }
       let id = UUID().uuidString
       try insert(
-        Entry(id: id, clip: value, updated: Date(), star: false), content: content,
-        into: db, evict: true)
-      try Task.checkCancellation()
+        Entry(id: id, clip: value, updated: Date(), star: false), content: content, into: db,
+        evict: true)
       return id
     }
-    if let recorded, value.kind != .text { recentImage = (recorded, value.data.count) }
+    if let recorded, value.kind.isImage { recentImage = (recorded, value.data.count) }
+    return recorded
   }
 
   private func insert(_ item: Entry, content: Content, into db: Database, evict: Bool) throws {
-    try makeRoom(db, bytes: item.clip.data.count, evict: evict)
+    let clip = item.clip
+    try makeRoom(db, bytes: clip.data.count, evict: evict)
+    var key = ""
+    if clip.kind.isImage, let assets {
+      key = UUID().uuidString
+      staged.append(key)
+      try assets.write(clip, key: key)
+    }
+    let text = clip.searchableText
+    let summary = String(text.unicodeScalars.prefix(512))
+    let format =
+      clip.kind == .text
+      ? HistoryFormat.classify(String(text.unicodeScalars.prefix(65536))) : .plain
     try db.execute(
-      "INSERT INTO clips VALUES(?,?,?,?,?,?,?,?,?)",
+      """
+      INSERT INTO clips(id,kind,created,updated,star,width,height,digest,size,asset,preview,truncated,source,format,textLength)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      """,
       [
-        .string(item.id), .number(item.clip.kind.rawValue), .time(item.clip.created),
-        .time(item.updated),
+        .string(item.id), .number(clip.kind.rawValue), .time(clip.created), .time(item.updated),
         .number(item.star ? 1 : 0), .number(content.width), .number(content.height),
-        .bytes(content.digest), .bytes(item.clip.data),
+        .bytes(content.digest),
+        .number(clip.data.count), .string(key), .string(summary),
+        .number(summary.utf8.count < text.utf8.count ? 1 : 0),
+        .string(clip.source ?? ""), .number(format.rawValue), .number(text.utf16.count),
       ])
+    if key.isEmpty {
+      try db.execute(
+        "INSERT INTO bodies SELECT seq,? FROM clips WHERE id=?",
+        [.bytes(clip.data), .string(item.id)])
+    }
+    if !text.isEmpty {
+      try db.execute(
+        "INSERT INTO clip_search(rowid,body) SELECT seq,? FROM clips WHERE id=?",
+        [.string(String(text.unicodeScalars.prefix(65536))), .string(item.id)])
+    }
+  }
+
+  func indexCapture(_ id: String, text: String) throws {
+    try transaction(on: open()) { db in
+      let prefix = String(text.unicodeScalars.prefix(65536))
+      let summary = String(prefix.unicodeScalars.prefix(512))
+      try db.execute(
+        "UPDATE clips SET preview=?,truncated=?,textLength=? WHERE id=? AND kind=?",
+        [
+          .string(summary), .number(summary.utf8.count < prefix.utf8.count ? 1 : 0),
+          .number(prefix.utf16.count), .string(id), .number(Clip.Kind.capture.rawValue),
+        ])
+      guard db.affected == 1 else { return }
+      try db.execute(
+        "INSERT OR REPLACE INTO clip_search(rowid,body) SELECT seq,? FROM clips WHERE id=?",
+        [.string(prefix), .string(id)])
+    }
+  }
+
+  func indexedHits(_ query: String) throws -> [String: HistoryMatch] {
+    guard query.unicodeScalars.count >= 3, query.utf8.count <= 512, !query.utf8.contains(0) else {
+      return [:]
+    }
+    let phrase = "\"" + query.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    var hits: [String: HistoryMatch] = [:]
+    try open().execute(
+      """
+      SELECT id,body FROM clip_search JOIN clips ON clips.seq=clip_search.rowid
+      WHERE clip_search MATCH ? AND truncated=1
+      """, [.string(phrase)]
+    ) { s in
+      try Task.checkCancellation()
+      if let match = HistoryMatch.literal(query, in: string(s, 1)) { hits[string(s, 0)] = match }
+    }
+    return hits
+  }
+
+  func searchText(_ row: HistoryRow) throws -> String {
+    if !row.kind.isImage { return try clip(row.id).searchableText }
+    return try indexText(row.id)
+  }
+
+  func indexText(_ id: String) throws -> String {
+    var text: String?
+    try open().execute(
+      "SELECT body FROM clip_search JOIN clips c ON c.seq=clip_search.rowid WHERE c.id=?",
+      [.string(id)]
+    ) { text = string($0, 0) }
+    guard let text else { throw HistoryError.missing }
+    return text
   }
 
   func star(_ row: HistoryRow) throws {
@@ -358,6 +528,8 @@ actor HistoryStore {
   }
 
   func clear(keepingStars: Bool = false) throws {
-    try open().execute(keepingStars ? "DELETE FROM clips WHERE star=0" : "DELETE FROM clips")
+    try transaction(on: open()) {
+      try $0.execute(keepingStars ? "DELETE FROM clips WHERE star=0" : "DELETE FROM clips")
+    }
   }
 }

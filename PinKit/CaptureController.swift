@@ -393,7 +393,10 @@ final class CaptureController {
           try Renderer.png(image, selection: selection)
         }.value
         try Task.checkCancellation()
-        let clip = Clip(kind: .capture, data: data, canRecord: view.frameImage.canRecord)
+        var clip = Clip(kind: .capture, data: data, canRecord: view.frameImage.canRecord)
+        clip.indexableCapture = !selection.marks.contains {
+          $0.tool == .mosaic || $0.tool == .solid
+        }
         let area =
           view.longImage
           ? nil
