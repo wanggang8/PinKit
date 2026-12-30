@@ -30,11 +30,15 @@ final class HistoryDatabase {
   var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
   var affected: Int32 { sqlite3_changes(handle) }
 
-  func withCancellation<T>(_ read: () throws -> T) throws -> T {
+  func readCancellable(_ sql: String, _ values: [HistoryValue], row: (OpaquePointer) throws -> Void)
+    throws
+  {
     try Task.checkCancellation()
     sqlite3_progress_handler(handle, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
     defer { sqlite3_progress_handler(handle, 0, nil, nil) }
-    do { return try read() } catch HistoryError.database(SQLITE_INTERRUPT) where Task.isCancelled {
+    do { try execute(sql, values, row: row) } catch HistoryError.database(SQLITE_INTERRUPT)
+      where Task.isCancelled
+    {
       throw CancellationError()
     }
   }

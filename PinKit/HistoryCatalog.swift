@@ -84,17 +84,14 @@ extension HistoryStore {
   }
 
   func hanIDs(_ han: HanQuery, exact: Bool) throws -> Set<String> {
-    let db = try open()
     var ids = Set<String>()
-    try db.withCancellation {
-      try db.execute(
-        """
-        SELECT id FROM short_search JOIN clips ON clips.seq=short_search.rowid
-        WHERE short_search MATCH ?
-        """, [.string(exact ? han.term : han.characters)]
-      ) { s in
-        ids.insert(string(s, 0))
-      }
+    try open().readCancellable(
+      """
+      SELECT id FROM short_search JOIN clips ON clips.seq=short_search.rowid
+      WHERE short_search MATCH ?
+      """, [.string(exact ? han.term : han.characters)]
+    ) { s in
+      ids.insert(string(s, 0))
     }
     return ids
   }

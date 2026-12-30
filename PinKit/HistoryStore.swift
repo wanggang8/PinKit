@@ -509,20 +509,17 @@ actor HistoryStore {
       phrase = "\"" + query.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
     var hits: [String: HistoryMatch] = [:]
-    let db = try open()
-    try db.withCancellation {
-      try db.execute(
-        """
-        SELECT id,(SELECT body FROM clip_search WHERE rowid=clips.seq)
-        FROM \(table) JOIN clips ON clips.seq=\(table).rowid
-        WHERE \(table) MATCH ? \(includeSummaries ? "" : "AND truncated=1")
-        """, [.string(phrase)]
-      ) { s in
-        try Task.checkCancellation()
-        let id = string(s, 0)
-        guard candidates?.contains(id) != false else { return }
-        hits[id] = HistoryMatch.literal(query, in: string(s, 1))
-      }
+    try open().readCancellable(
+      """
+      SELECT id,(SELECT body FROM clip_search WHERE rowid=clips.seq)
+      FROM \(table) JOIN clips ON clips.seq=\(table).rowid
+      WHERE \(table) MATCH ? \(includeSummaries ? "" : "AND truncated=1")
+      """, [.string(phrase)]
+    ) { s in
+      try Task.checkCancellation()
+      let id = string(s, 0)
+      guard candidates?.contains(id) != false else { return }
+      hits[id] = HistoryMatch.literal(query, in: string(s, 1))
     }
     return hits
   }
