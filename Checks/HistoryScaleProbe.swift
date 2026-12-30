@@ -55,7 +55,8 @@ import Foundation
 
     let store = HistoryStore(url: root.appending(path: "scale.sqlite"), maxCount: 10000)
     for i in 1...10000 {
-      try await store.record(.text("Project / 测试记录 \(i)"))
+      let extra = i % 37 == 0 ? " 账单查询" : ""
+      try await store.record(.text("Project / 测试记录 \(i)" + extra))
       if i == 1000 || i == 10000 {
         let start = now()
         let rows = try await store.list()
@@ -63,6 +64,37 @@ import Foundation
         let hits = try await store.search("测试记录 987", in: rows)
         precondition(rows.count == i && hits.values.contains { $0.rank == .literal })
         print(i, "rows, list ms", listed - start, "search ms", now() - listed)
+        var firstPages = [Double]()
+        var firstHits = [Double]()
+        var complete = [Double]()
+        var extensions = [Double]()
+        var refinementCount = 0
+        for _ in 0..<5 {
+          let t = now()
+          let snapshot = try await store.snapshot()
+          firstPages.append(now() - t)
+          precondition(snapshot.keys.count == i && snapshot.rows.count == HistoryStore.pageCount)
+          let t1 = now()
+          var early: Double?
+          let first = try await store.pagedSearch("账单", in: snapshot.keys) { _, visible in
+            if early == nil && !visible.isEmpty { early = now() - t1 }
+          }
+          complete.append(now() - t1)
+          firstHits.append(early ?? now() - t1)
+          precondition(
+            first.count == i / 37 && first.values.allSatisfy { $0.excerpt.contains("账单") })
+          let t2 = now()
+          let refinement = HistoryRefinement(query: "账单", hits: Set(first.keys))
+          let keys = refinement.candidates(for: "账单查询", in: snapshot.keys)
+          refinementCount = keys.count
+          let refined = try await store.pagedSearch("账单查询", in: keys) { _, _ in }
+          extensions.append(now() - t2)
+          precondition(Set(refined.keys) == Set(first.keys))
+        }
+        print(
+          i, "paged keys and first summaries / first Han / final Han / refinement ms",
+          [firstPages, firstHits, complete, extensions].map(median), "refined rows", refinementCount
+        )
       }
     }
   }

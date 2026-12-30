@@ -16,11 +16,6 @@ struct HistoryMatch: Sendable {
 
   static func find(_ query: String, row: HistoryRow, text: String? = nil) -> Self? {
     let value = text ?? row.preview
-    if value.utf8.count > 65_536, value.utf8.count == value.utf16.count,
-      query.utf8.count == query.utf16.count, !query.isEmpty
-    {
-      return asciiMatch(query, in: value) ?? metadata(query, row: row)
-    }
     if let hit = literal(query, in: value) { return hit }
     let source = value as NSString
     if !value.isEmpty, let parts = subsequence(query, in: source) {
@@ -30,38 +25,7 @@ struct HistoryMatch: Sendable {
     return metadata(query, row: row)
   }
 
-  // For ASCII, byte offsets are also NSTextView's UTF-16 offsets.
-  private static func asciiMatch(_ query: String, in text: String) -> Self? {
-    let lower = text.lowercased()
-    let needle = query.lowercased()
-    let size = lower.utf8.count
-    return lower.withCString { start in
-      if let address = needle.withCString({ memmem(start, size, $0, needle.utf8.count) }) {
-        let offset = UnsafeRawPointer(start).distance(to: UnsafeRawPointer(address))
-        return Self(
-          rank: .literal, ranges: [NSRange(location: offset, length: needle.utf8.count)],
-          excerpt: snippet(text as NSString, from: offset))
-      }
-      var offset = 0
-      var matches = [NSRange]()
-      for byte in needle.utf8 {
-        guard !Task.isCancelled, let address = memchr(start + offset, Int32(byte), size - offset)
-        else { return nil }
-        let found = UnsafeRawPointer(start).distance(to: UnsafeRawPointer(address))
-        if !matches.isEmpty && found == offset {
-          matches[matches.count - 1].length += 1
-        } else {
-          matches.append(NSRange(location: found, length: 1))
-        }
-        offset = found + 1
-      }
-      return Self(
-        rank: .subsequence, ranges: matches,
-        excerpt: snippet(text as NSString, from: matches[0].location))
-    }
-  }
-
-  private static func metadata(_ query: String, row: HistoryRow) -> Self? {
+  static func metadata(_ query: String, row: HistoryRow) -> Self? {
     let tags: String
     switch row.kind {
     case .files: tags = tr("文件") + " files"
@@ -99,7 +63,7 @@ struct HistoryMatch: Sendable {
     return parts
   }
 
-  private static func snippet(_ source: NSString, from start: Int) -> String {
+  static func snippet(_ source: NSString, from start: Int) -> String {
     let range = NSRange(location: start, length: min(100, source.length - start))
     return source.substring(with: source.rangeOfComposedCharacterSequences(for: range))
   }
@@ -122,7 +86,7 @@ struct HistoryMatch: Sendable {
 
 extension HistoryStore {
   nonisolated func search(
-    _ query: String, in rows: [HistoryRow],
+    _ query: String, in rows: [HistoryRow], alreadyIndexed: Bool = false,
     partial: (@Sendable @MainActor ([String: HistoryMatch]) -> Void)? = nil
   ) async throws -> [String: HistoryMatch] {
     var hits = [String: HistoryMatch]()
@@ -130,23 +94,60 @@ extension HistoryStore {
       try Task.checkCancellation()
       if let match = HistoryMatch.literal(query, in: row.preview) { hits[row.id] = match }
     }
-    let hasDeepSearch = rows.contains { $0.textLength > 65_536 }
+    let hasDeepSearch = rows.contains { $0.kind == .text && $0.textLength > HistoryText.indexLimit }
+    let short = query.unicodeScalars.prefix(3).count < 3
     if !hits.isEmpty, hasDeepSearch || rows.count > 100 { await partial?(hits) }
     let remaining = rows.filter { $0.truncated && hits[$0.id] == nil }
-    if !remaining.isEmpty {
+    if !alreadyIndexed && !remaining.isEmpty {
       try Task.checkCancellation()
-      let indexed = try await indexedHits(query)
-      for row in remaining { hits[row.id] = indexed[row.id] }
+      let indexed = try await indexedHits(query, candidates: Set(remaining.map(\.id)))
+      hits.merge(indexed) { existing, _ in existing }
       if !indexed.isEmpty, hasDeepSearch || rows.count > 100 { await partial?(hits) }
     }
+    var deep = [HistoryRow]()
+    var newLiterals = false
     for row in rows where hits[row.id] == nil {
       try Task.checkCancellation()
+      if row.kind == .text && row.textLength > HistoryText.indexLimit {
+        if short && HanQuery(query) == nil {
+          do {
+            let prefix = try await indexText(row.id)
+            if let hit = HistoryMatch.literal(query, in: prefix) {
+              hits[row.id] = hit
+              newLiterals = true
+              continue
+            }
+          } catch HistoryError.missing { continue }
+        }
+        deep.append(row)
+        continue
+      }
       var text: String?
       if row.truncated {
-        do { text = try await searchText(row) } catch HistoryError.missing { continue }
+        do {
+          text = try await indexedContent(row)
+        } catch HistoryError.missing { continue }
       }
       hits[row.id] = HistoryMatch.find(query, row: row, text: text)
+      if hits[row.id]?.rank == .literal { newLiterals = true }
     }
+    if !deep.isEmpty, newLiterals { await partial?(hits.filter { $0.value.rank == .literal }) }
+    if !deep.isEmpty {
+      let initial = HistoryTextScanner(query)
+      var needsFirstHit = !hits.values.contains { $0.rank == .literal }
+      for row in deep {
+        do { hits[row.id] = try await deepMatch(row, initial: initial) } catch HistoryError.missing
+        {
+          continue
+        }
+        try Task.checkCancellation()
+        if needsFirstHit, let hit = hits[row.id], hit.rank == .literal, row.id != deep.last?.id {
+          await partial?([row.id: hit])
+          needsFirstHit = false
+        }
+      }
+    }
+    try Task.checkCancellation()
     return hits
   }
 }
@@ -158,32 +159,22 @@ struct HistoryPage: Sendable {
   let total: Int
   let ranges: [NSRange]
 
-  init(_ value: String, offset: Int, matches: [NSRange], fullLength: Int? = nil) {
-    let source = value as NSString
-    total = fullLength ?? source.length
-    let start = min(max(0, offset), max(0, source.length - 1))
-    let span = source.rangeOfComposedCharacterSequences(
-      for: NSRange(location: start, length: min(Self.length, source.length - start)))
-    bounds = span
-    text = source.substring(with: span)
+  init(
+    _ value: String, offset: Int, end: Int, matches: [NSRange], base: Int = 0,
+    fullLength: Int? = nil
+  ) {
+    total = fullLength ?? value.utf16.count
+    let lower = HistoryText.boundary(offset - base, in: value)
+    let upper = HistoryText.boundary(end - base, in: value)
+    let span = NSRange(lower..<upper, in: value)
+    let absolute = NSRange(location: base + span.location, length: span.length)
+    bounds = absolute
+    text = String(value[lower..<upper])
     ranges = matches.compactMap {
-      let part = NSIntersectionRange($0, span)
+      let part = NSIntersectionRange($0, absolute)
       return part.length > 0
-        ? NSRange(location: part.location - span.location, length: part.length) : nil
+        ? NSRange(location: part.location - absolute.location, length: part.length) : nil
     }
-  }
-}
-
-extension HistoryStore {
-  func preview(_ row: HistoryRow, offset: Int?, matches: [NSRange]) throws -> HistoryPage {
-    let anchor = matches.first?.location ?? 0
-    let start = offset ?? (anchor < HistoryPage.length ? 0 : anchor - 512)
-    if !row.truncated { return HistoryPage(row.preview, offset: start, matches: matches) }
-    if start + HistoryPage.length < 65536 {
-      return try HistoryPage(
-        indexText(row.id), offset: start, matches: matches, fullLength: row.textLength)
-    }
-    return try HistoryPage(searchText(row), offset: start, matches: matches)
   }
 }
 

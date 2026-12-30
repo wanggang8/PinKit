@@ -45,7 +45,9 @@ struct HistoryPolicy: Codable, Equatable {
   private var burstUntil: ContinuousClock.Instant?
   private static let rapidInterval = 0.065
   private var conversion: Task<Void, Never>?
-  private var pending: ArraySlice<Task<Void, Never>> = []
+  let writes: HistoryWriteBuffer
+  private var writeSequence: UInt64 = 0
+  private var lastWriteFailure: UInt64 = 0
   private var sleeping = false
   private var indexing: Task<Void, Never>?
   private var indexQueue = [String]()
@@ -89,7 +91,7 @@ struct HistoryPolicy: Codable, Equatable {
   private(set) var revision: UInt64 = 0
   var onClear: () -> Void = {}
   var onFailure: (String) -> Void = { _ in }
-  var hasPendingWrites: Bool { conversion != nil || !pending.isEmpty }
+  var hasPendingWrites: Bool { conversion != nil || !writes.isEmpty }
   @Published private var problem: (() -> String)? {
     didSet { if let issue, issue != oldValue?() { onFailure(issue) } }
   }
@@ -116,7 +118,11 @@ struct HistoryPolicy: Codable, Equatable {
     }
   }
 
-  init(defaults: UserDefaults, clipboard: Clipboard, store: HistoryStore) {
+  init(
+    defaults: UserDefaults, clipboard: Clipboard, store: HistoryStore,
+    writeLimits: HistoryWriteBuffer.Limits = .init()
+  ) {
+    writes = HistoryWriteBuffer(limits: writeLimits)
     self.store = store
     self.defaults = defaults
     smartPaste = SmartPaste(defaults: defaults)
@@ -242,37 +248,39 @@ struct HistoryPolicy: Codable, Equatable {
 
   func record(_ clip: Clip) {
     guard policy.accepts(clip) else { return }
-    let task = Task { [previous = pending.last, captures = policy.captures] in
-      await previous?.value
-      defer {
-        pending.removeFirst()
-        if pending.isEmpty { pending = [] }
+    writeSequence &+= 1
+    let sequence = writeSequence
+    do {
+      try writes.enqueue(clip, diskLimit: limits.bytes) {
+        [self, captures = policy.captures] prepared in
+        do {
+          let clip = try prepared.get()
+          let id = try await store.record(clip, allowCaptures: captures)
+          guard !Task.isCancelled else { return }
+          if let id, clip.kind == .capture, clip.indexableCapture, policy.screenshotSearch == true {
+            enqueueRecognition(id)
+          }
+          if sequence > lastWriteFailure { problem = nil }
+        } catch is CancellationError { return } catch { writeFailed(error, sequence: sequence) }
       }
-      guard !Task.isCancelled else { return }
-      do {
-        let id = try await store.record(clip, allowCaptures: captures)
-        if let id, !Task.isCancelled, clip.kind == .capture, clip.indexableCapture,
-          policy.screenshotSearch == true
-        {
-          enqueueRecognition(id)
-        }
-        problem = nil
-      } catch is CancellationError {
-        return
-      } catch { problem = { tr("未保存到历史。%@", error.localizedDescription) } }
-    }
-    pending.append(task)
+    } catch { writeFailed(error, sequence: sequence) }
+  }
+
+  private func writeFailed(_ error: Error, sequence: UInt64) {
+    guard sequence >= lastWriteFailure else { return }
+    lastWriteFailure = sequence
+    problem = { tr("未保存到历史。%@", error.localizedDescription) }
   }
 
   func flush() async {
     await conversion?.value
-    await pending.last?.value
+    await writes.flush()
   }
   private func cancelWrites() {
     stopIndexing()
     cancelConversion()
     revision &+= 1
-    for task in pending { task.cancel() }
+    writes.cancel()
   }
 
   func clear(keepingStars: Bool = false) async {

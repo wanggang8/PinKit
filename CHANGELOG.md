@@ -1,5 +1,19 @@
 # 更新记录 · Changelog
 
+## 0.5.1 · 正式版 / Release
+
+- **升级前请退出拾屏。** 0.5.1 首次打开 0.5.0 的历史库会重建索引，保留记录和收藏。0.5.0 无法读取升级后的库。如需回退，请先备份整个 `~/Library/Application Support/PinKit/History/` 目录。更早版本的 `history.sqlite` 不会导入。
+- 历史每次读取 100 条摘要，新增中文单字和双字索引。连续输入时复用已完成的搜索结果，修改关键词可以中断长文搜索。
+- 长文分块写入和预览，复制保留全文。修复组合表情跨页重复、返回上一段位置偏移、截断处误报和跨块摘要缺字。
+- 升级和查看图片时从原图重建缺失的预览。原始内容不可用的记录保留收藏和现有预览，其他记录仍可读写。永久移除失效记录前需要确认。
+- 历史空间预算计入索引和缩略图。连续复制大内容时，拾屏可使用匿名临时文件暂存排队数据，队列满时提示未记录。自动跳过已识别的密码管理器，复制敏感内容前仍建议暂停记录。
+
+- **Quit PinKit before upgrading.** Opening a 0.5.0 library rebuilds the indexes and preserves entries and favorites. Version 0.5.0 cannot read the upgraded library. To keep the option to downgrade, back up the entire `~/Library/Application Support/PinKit/History/` folder first. Earlier `history.sqlite` files are not imported.
+- Load 100 summaries at a time, search one or two Chinese characters with a dedicated index, and narrow completed searches as you type. Changing the query cancels the previous search.
+- Long text uses block writes and paged previews. Copy still includes the full text. Fixed repeated emoji, backward navigation, partial-character matches and clipped excerpts.
+- PinKit rebuilds missing previews from available originals. Unavailable items keep their favorites and surviving previews without blocking other entries. Permanent removal requires confirmation.
+- Storage budgets include indexes and previews. Large bursts can use anonymous temporary files. PinKit reports when the queue fills and skips recognized password managers. Pause recording before copying secrets.
+
 ## [0.5.0](https://github.com/wanggang8/PinKit/releases/tag/v0.5.0) · 正式版 / Release
 
 - **升级前请另存需要的旧记录和收藏。** 0.5.0 使用全新的历史库。旧库保留在本机，不会迁移。已有记录开关继续生效。

@@ -171,10 +171,13 @@ import XCTest
     }
     await model.load()
     XCTAssertEqual(model.pageSize, 100)
+    XCTAssertEqual(model.rows.count, 100)
     model.step(101)
+    await model.searchTask?.value
     XCTAssertEqual(model.current?.title, "row 4")
     XCTAssertGreaterThan(model.pageSize, 100)
     model.source = "org.example"
+    await model.searchTask?.value
     XCTAssertEqual(model.results.map(\.title), ["row 1"])
     XCTAssertEqual(HistoryFormat.classify("#abc"), .color)
     XCTAssertEqual(HistoryFormat.classify("https://example.org"), .link)

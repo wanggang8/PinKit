@@ -324,7 +324,7 @@ private struct RetentionSheet: View {
         Picker(tr("最多保留"), selection: $limits.count) {
           ForEach(HistoryLimits.counts, id: \.self) { Text(tr("%d 条", $0)).tag($0) }
         }
-        Picker(tr("原始内容上限"), selection: $limits.mebibytes) {
+        Picker(tr("历史空间预算"), selection: $limits.mebibytes) {
           ForEach(HistoryLimits.sizes, id: \.self) { size in
             Text(verbatim: size >= 1024 ? "\(size/1024) GiB" : "\(size) MiB").tag(size)
           }
@@ -335,7 +335,7 @@ private struct RetentionSheet: View {
           }
         }
       }
-      Text(tr("按最近复制时间清理。收藏计入上限并始终保留，索引和缩略图另占空间。"))
+      Text(tr("包含原文、图片、缩略图和索引，预留日志空间。按最近复制时间清理，保留收藏。写入时可能暂时超出预算。"))
         .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.supportingText)
       if let error { Text(error).foregroundStyle(Color.issueText) }
       HStack {

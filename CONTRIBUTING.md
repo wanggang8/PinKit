@@ -15,7 +15,11 @@ Use macOS with Xcode 26 or later. Open `PinKit.xcodeproj` and select the PinKit 
 | `Checks/run-workload.sh` | Optimized 4K TIFF and JSON runs. Compare main-actor time until the next turn and end-to-end elapsed time separately |
 | `Checks/run-workload.sh history` | Verify eight new 4K images and 24 recopy operations, including persisted bytes, order and favorites |
 | `Checks/run-workload.sh navigation` | Verify search results and 4K previews. Report input handling and result latency separately, with first and repeat preview reads in milliseconds |
-| `Checks/run-workload.sh scale` | Query 100 mixed-length entries, verify complete copies and tail matches, then search 1,000 and 10,000 short entries |
+| `Checks/run-workload.sh reads` | Measure long-text tail previews, full searches and cancellation in separate processes with synthetic temporary SQLite libraries |
+| `Checks/run-workload.sh writes` | Verify complete bytes after recording a 20 MiB note twice. Measure new writes, deduplication and peak footprint separately from final readback |
+| `Checks/run-workload.sh burst` | Submit ten 20 MiB text entries to the recording service at 65 ms intervals. Measure peak physical memory and drain time, then check order and bytes. This bypasses system polling |
+| `Checks/run-workload.sh scale` | Check long-text queries, then measure first-page loads, short Chinese queries and query refinement in libraries of 1,000 and 10,000 items |
+| `Checks/run-workload.sh soak` | Exercise a temporary 10,000-entry library for 600 seconds with synthetic 4K captures. Set `PINKIT_SOAK_SECONDS` and `PINKIT_SOAK_INTERVAL_MS` to vary duration and delay |
 | `Checks/run-workload.sh scroll` | Stitch 48 frames with a changing sidebar and compare all 1440 × 19488 output pixels against the source strips |
 | `Checks/run-workload.sh stress` | 100 synthetic 4K entries, three pins and six OCR requests. Measure host footprint after 60 seconds and check for retained windows. Sample child processes separately for combined peaks |
 | `Checks/run-probe.sh` | 4K PNG round trips and a second process writing to a dedicated test pasteboard |

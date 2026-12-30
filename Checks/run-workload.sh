@@ -12,13 +12,16 @@ case "${1:-interactive}" in
   history) probe=Checks/HistoryProbe.swift ;;
   navigation) probe=Checks/HistoryNavigationProbe.swift ;;
   scale) probe=Checks/HistoryScaleProbe.swift ;;
+  reads) probe=Checks/HistoryReadProbe.swift ;;
+  writes|burst) probe=Checks/HistoryWriteProbe.swift ;;
+  soak) probe=Checks/HistorySoakProbe.swift ;;
   scroll) probe=Checks/LongImageProbe.swift ;;
   stress|stress-clip)
     probe=Checks/StressProbe.swift
     xcrun clang -O2 -Wall -Wextra Checks/Footprint.c -o "$work/footprint"
     xcrun swiftc -O -swift-version 6 OCR/main.swift -o "$work/PinKitOCR"
     ;;
-  *) echo "Usage: Checks/run-workload.sh [interactive|history|navigation|scale|scroll|stress|stress-clip]" >&2; exit 2 ;;
+  *) echo "Usage: Checks/run-workload.sh [interactive|history|navigation|scale|reads|writes|burst|soak|scroll|stress|stress-clip]" >&2; exit 2 ;;
 esac
 xcrun swiftc -O -whole-module-optimization -swift-version 6 -parse-as-library \
   "${sources[@]}" "$probe" -o "$work/probe"
@@ -33,4 +36,8 @@ if [[ -x "$work/footprint" ]]; then
   wait "$sampler" || result=$?
   exit "$result"
 fi
-"$work/probe"
+if [[ "${1:-}" == burst ]]; then
+  "$work/probe" --burst
+else
+  "$work/probe"
+fi
