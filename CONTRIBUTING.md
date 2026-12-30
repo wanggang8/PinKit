@@ -36,7 +36,7 @@ The core suite runs on macOS 15 with Xcode 26.3 and on macOS 26. The macOS 15 ru
 
 The macOS 26.2 SDK in Xcode 26.3 uses `PinKit/AppIcon.icns` because its asset compiler crashes on the Icon Composer source on macOS 15. Other SDKs compile `PinKit/AppIcon.icon` and generate both icon formats. When changing the icon, refresh the checked-in file from `Contents/Resources/AppIcon.icns` of a fresh build with the newer SDK.
 
-For the full suite on an isolated desktop, choose **Actions → Full macOS tests → Run workflow**. Select **history** for just the history and settings checks. This run keeps only the synthetic History and Privacy window images for one day.
+For the full suite on an isolated desktop, choose **Actions → Full macOS tests → Run workflow**. Select **history** for just the history and settings checks. The workflow keeps selected screenshots of synthetic test windows for one day.
 
 For an isolated toolbar check, use **Actions → Scrolling capture UI → Run workflow**. The tests click controls on synthetic windows. Only the toolbar PNGs are retained for one day. This workflow has no installer or release step.
 

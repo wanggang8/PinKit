@@ -1,17 +1,18 @@
 # 更新记录 · Changelog
 
-## 未发布 · Unreleased
+## 0.6.0 · 正式版 / Release
 
-- 历史识字期间可以立即复制另一条记录，旧识别结果不会覆盖新的选择。
-- Copy another item while History is recognizing text. Late results no longer override your new selection.
+- **截图与识字**　选区工具栏保留常用操作，点「标注」展开绘图工具。点「复制文字」直接回到原应用，想改字可以点提示中的「编辑」。需要先校对或只选几行，从「更多操作」进入。
+- **滚动截图**　框选后直接滚动，点「复制长图」即可。需要标注时再点铅笔。拼接中断后仍可复制已截内容。
+- **编辑与恢复**　文字和 JSON 编辑器按 ⌘↩ 复制全文并关闭，⌘C 只复制选中内容。文字标注放不下时在输入框旁提示。可从菜单栏恢复最近一份带标注的截图或长图草稿，退出时清除。
+- **历史**　单击复制，点眼睛或按 ↑↓ 切换预览。鼠标经过不会更换目标。识字期间改选另一条记录，迟到的结果不会覆盖新选择。编辑副本保留原记录。
+- **贴图与设置**　贴图工具栏保留复制文字、复制图片、锁定和关闭。修复小屏幕预览大图时过早加载原图的问题。屏幕录制和高级选项可按需展开。
 
-- 历史单击复制，眼睛按钮和方向键控制预览。图上选字不再默认选第一行，工具栏避开正文。复制成功关闭临时画布，可从菜单恢复最近一份标注或长图草稿。
-- In History, click to copy and use the eye or arrow keys to preview. Pick text without a preselected line or a toolbar covering the selection. After copying, resume the most recent marked or scrolling capture from the menu bar.
-
-- 截图工具栏可展开标注。支持复制文字、先编辑、在图上选行和直接复制长图。文字与 JSON 编辑器用 ⌘↩ 复制当前内容并返回。
-- 历史提供编辑副本和图片文字操作。贴图可直接复制文字，识别结果只有确认完整才会复用。
-- Expand Markup to annotate, copy or review text, select lines in an image, or copy a scrolling capture directly. Use ⌘↩ to copy the current text or JSON draft and return.
-- Edit a copy from History or copy text from a pin. Only verified complete recognition results are reused.
+- **Capture and OCR**　Open Markup for drawing tools. Copy Text returns you to your app. Click Edit in the notification to revise the result. Use More Actions to review first or select individual lines.
+- **Scrolling capture**　Select an area, scroll and click Copy. Use the pencil to annotate. If capture stops, you can still copy the portion already captured.
+- **Editing and recovery**　Press ⌘↩ to copy the full text or JSON draft and close. ⌘C copies only the selection. Oversized annotations show an inline hint. Resume the most recent marked or scrolling capture from the menu bar until you quit.
+- **History**　Click to copy or use the eye button and arrow keys to preview. Moving the pointer keeps the preview in place. Late OCR results no longer overwrite a newer choice. Editing a copy preserves the original.
+- **Pins and settings**　Quick controls copy text or the image, lock the pin or close it. Large images now open as previews even on smaller displays. Expand advanced settings to manage screen recording and web paste.
 
 ## [0.5.1](https://github.com/wanggang8/PinKit/releases/tag/v0.5.1) · 正式版 / Release
 

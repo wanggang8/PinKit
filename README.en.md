@@ -16,7 +16,7 @@
 
 <p align="center"><sub>macOS 14+ &nbsp; · &nbsp; Apple silicon &amp; Intel &nbsp; · &nbsp; Persistent signature · Not notarized by Apple</sub></p>
 
-![PinKit’s annotation toolbar and a red arrow highlighting the peak of a sample chart](docs/capture-en.png)
+![PinKit’s capture toolbar and a red arrow highlighting the peak of a sample chart](docs/capture-en.png)
 
 ## Why PinKit
 
@@ -28,11 +28,11 @@
 
 ## One screenshot, three ways to use it
 
-**Point out the peak.** Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>2</kbd>, select the chart and draw an arrow toward Friday’s run. Press Return to copy it, then paste it into a conversation. For quick captures, turn on copy on release.
+**Point out the peak.** Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>2</kbd>, select the chart, open Markup and draw an arrow toward Friday’s run. Press Return to copy it, then paste it into a conversation. For quick captures, turn on copy on release.
 
 **Keep a reference in sight.** Press <kbd>P</kbd> to float the chart beside your report. It stays visible as you switch windows. Scroll to zoom, hold ⌘ and scroll to change opacity, or double-click to restore its size.
 
-![A training journal example beside a pinned chart with zoom and opacity controls](docs/pin-en.png)
+![A pinned chart beside a training journal. The toolbar can copy text, copy the image, lock or close the pin.](docs/pin-en.png)
 
 **Take the number with you.** Select the distance and click the text recognition tool to copy “42.6km” into your notes. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
 
@@ -42,7 +42,7 @@ Open History, Pick Color, Edit JSON or Settings from More Actions in the capture
 
 [What changed](CHANGELOG.md) · [0.4.0 features and limitations](docs/0.4.0.md#english)
 
-> These controls are in development. Release 0.5.1 still uses the previous toolbar. See the [design rules](DESIGN.md), [interactive prototype](docs/interaction-prototype.html) and [acceptance checklist](docs/interaction-acceptance.md).
+> In **0.6.0** you can copy a scrolling capture directly, edit text after copying it, and keep a History preview in place while moving the pointer. See the [design rules](DESIGN.md), [interactive prototype](docs/interaction-prototype.html) and [acceptance checklist](docs/interaction-acceptance.md).
 
 - **Copy text.** Use Copy Text or press O after selecting. A successful copy closes the capture. Click Edit in the notification to revise the result. For standalone text recognition, release to copy or hold ⌥ when releasing to edit first.
 - **Resume editing.** Copying text or a color, or canceling a marked or scrolling capture, keeps one editable draft in memory. Choose Resume Editing in the menu bar. The draft includes the original selection, including pixels under redactions, and its local annotation history. You can discard it. Clearing History, sleeping or quitting removes it too.
@@ -58,6 +58,8 @@ Open History, Pick Color, Edit JSON or Settings from More Actions in the capture
 ## Capture a scrolling page
 
 Choose **Scrolling Capture** from the menu bar, select the content, and scroll inside the selection. Click **Copy** when you reach the end you want. You can also press **⇧⌘2**, drag to select, and click Scrolling Capture in the toolbar.
+
+![Scroll inside the selected area and click Copy when you’re done](docs/scroll-en.png)
 
 <details>
 <summary>Automatic scrolling, annotation and recovery</summary>
@@ -101,7 +103,7 @@ On macOS 27.3 or later, go to System Settings → Privacy & Security → System 
 Images, secure fields, recognized terminals and unverified targets get a copy only. System permissions and the destination app can restrict this feature. When the footer says “copy”, use ⌘V yourself. If prompted to check the original field, verify the result before pasting again. See the [design and verification notes](docs/smart-paste.md).
 
 <p align="center">
-  <img src="docs/history-en.png" width="650" alt="History in dark mode with a starred chart, distance and HEX value on the left and a preview on the right" />
+  <img src="docs/history-en.png" width="650" alt="History in dark mode with a chart, distance and HEX value on the left and a preview on the right" />
 </p>
 
 <details>
@@ -119,7 +121,7 @@ Drag 拾屏 from the DMG to Applications. Launch it and look for the viewfinder 
 
 To open PinKit automatically, enable **Launch at login** in Settings → General & Shortcuts. This is off by default. If macOS needs approval, choose Open System Settings to review Login Items.
 
-> **Quit PinKit before upgrading to 0.5.1.** PinKit rebuilds the indexes and keeps your 0.5.0 entries and favorites. Back up the entire `~/Library/Application Support/PinKit/History/` folder first if you may need to downgrade. Version 0.5.0 cannot read the upgraded format. From 0.4.5 or earlier, save the items you need before upgrading. The old `history.sqlite` stays on your Mac without being imported.
+> **Save your pins and temporary drafts and quit PinKit before upgrading.** Version 0.6.0 uses your existing 0.5.1 library and settings. Upgrading from 0.5.0 rebuilds the indexes and keeps your entries and favorites. Back up the entire `~/Library/Application Support/PinKit/History/` folder first if you may need to downgrade. Version 0.5.0 cannot read the upgraded format. From 0.4.5 or earlier, save the items you need before upgrading. The old `history.sqlite` stays on your Mac without being imported.
 >
 > To support Smart Paste across apps, the main app runs without App Sandbox and has broader local file access. Hardened Runtime remains enabled and the OCR helper runs in a separate sandbox. Turning off Smart Paste does not restore the main app’s sandbox.
 
