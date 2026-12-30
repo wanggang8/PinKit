@@ -116,6 +116,7 @@ private struct SettingsRow<Actions: View>: View {
   }
 }
 
+@MainActor
 private func settingSwitch(_ label: String, _ value: Binding<Bool>) -> some View {
   Toggle(label, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
     .accessibilityLabel(label)

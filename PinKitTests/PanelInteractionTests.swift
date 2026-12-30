@@ -437,6 +437,7 @@ extension PanelInteractionTests {
       let view = panel.canvas
       let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
       @MainActor func drag(_ a: CGPoint, _ b: CGPoint) throws {
+        XCTAssertTrue(view.hitTest(view.convert(a, to: view.superview)) === view)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
           let event = try XCTUnwrap(
             NSEvent.mouseEvent(
@@ -454,8 +455,11 @@ extension PanelInteractionTests {
         try click(
           panel, at: button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil))
       }
-      try drag(CGPoint(x: 0, y: 0), CGPoint(x: 800, y: 520))
-      try await waitUntil { view.editor.selection != nil }
+      try await waitUntil { panel.isKeyWindow && panel.firstResponder === view }
+      // Drag between pixel centers. The flipped view's top edge maps to the window's maxY.
+      let pixels = view.bounds.insetBy(dx: 0.5, dy: 0.5)
+      try drag(pixels.origin, CGPoint(x: pixels.maxX, y: pixels.maxY))
+      try await waitUntil { view.editor.selection?.rect == view.bounds }
       try toolbar("箭头")
       try drag(CGPoint(x: 75, y: 65), CGPoint(x: 310, y: 270))
       try await waitUntil { view.editor.selection?.marks.count == 1 }
