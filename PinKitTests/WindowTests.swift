@@ -670,7 +670,7 @@ extension WindowTests {
 }
 
 extension WindowTests {
-  func testOverflowKeepsEditableAnnotationAndCompositionBlocksExport() throws {
+  func testOverflowKeepsEditableAnnotationAndCompositionBlocksExport() async throws {
     let panel = try CapturePanel(frame: testFrame())
     defer { panel.close() }
     panel.makeKeyAndOrderFront(nil)
@@ -694,17 +694,18 @@ extension WindowTests {
     XCTAssertTrue(editor.hasMarkedText())
     let text = String(repeating: "保留草稿", count: 60)
     editor.insertText(text, replacementRange: editor.markedRange())
-    let timer = Timer(timeInterval: 0.3, repeats: false) { _ in
-      MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
-    }
-    RunLoop.main.add(timer, forMode: .modalPanel)
-    defer { timer.invalidate() }
     XCTAssertTrue(
       view.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+    XCTAssertNil(NSApp.modalWindow)
+    XCTAssertTrue(field.currentEditor() === editor)
+    XCTAssertEqual(field.accessibilityHelp(), tr("请缩短文字，或取消输入后扩大选区。"))
+    if #available(macOS 14.4, *) { try await attach(panel, "Annotation-Fit") }
     XCTAssertTrue(field.superview === view)
     XCTAssertEqual(field.stringValue, text)
     XCTAssertTrue(view.editor.selection?.marks.isEmpty == true)
-    field.stringValue = "改成蓝色"
+    editor.insertText(
+      "改成蓝色", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+    XCTAssertNil(field.accessibilityHelp())
     XCTAssertTrue(
       view.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
     XCTAssertEqual(view.editor.selection?.marks.last?.text, "改成蓝色")

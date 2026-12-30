@@ -174,8 +174,7 @@
 "取色失败" = "Couldn’t Pick Color";
 "输入标注文字" = "Enter text";
 "文字标注，回车确认" = "Text annotation. Press Return to confirm.";
-"选区放不下这些文字" = "Text Doesn’t Fit";
-"请缩短文字，或取消输入后扩大选区。" = "Shorten the text or cancel and enlarge the selection.";
+"请缩短文字，或取消输入后扩大选区。" = "Shorten the text or press Esc to resize.";
 "图片像素过多，请先缩小图片。" = "Too many pixels. Resize the image first.";
 "剪贴板已更新，保留选区供再次复制。" = "Clipboard changed. Your selection is ready to copy again.";
 "正在重新截图…" = "Taking a new screenshot…";

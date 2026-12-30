@@ -49,7 +49,7 @@ jobs:
                   name = item["suggestedHumanReadableName"].split("_")[0]
                   if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy", "Settings-Light", "Settings-Dark", "ClipboardOptions",
                               "JSON-Light", "JSON-Dark", "JSON-Error", "EnglishJSON", "OCR-Review", "Result-Notice",
-                              "Capture-Compact", "Capture-Light", "EnglishCapture", "Pin-Normal", "Pin-Transparent"}:
+                              "Capture-Compact", "Capture-Light", "EnglishCapture", "Annotation-Fit", "Pin-Normal", "Pin-Transparent"}:
                       image = source / item["exportedFileName"]
                       image.rename(target / (name + ".png"))
           PY

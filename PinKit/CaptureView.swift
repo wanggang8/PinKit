@@ -47,6 +47,13 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   private(set) lazy var toolbar = ToolbarSurface(controls: bar, radius: 22)
   private var manualPosition: CGPoint?
   private var typing: NSTextField?
+  private var textDoesNotFit = false {
+    didSet {
+      typing?.setAccessibilityHelp(textDoesNotFit ? textFitHint : nil)
+      needsDisplay = true
+    }
+  }
+  private var textFitHint: String { tr("请缩短文字，或取消输入后扩大选区。") }
   private var anchor = CGPoint.zero
   private var holdingSpace = false
   private(set) var hiddenTools = false
@@ -201,6 +208,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     setAccessibilityValue(nil)
     typing?.placeholderString = tr("输入标注文字")
     typing?.setAccessibilityLabel(tr("文字标注，回车确认"))
+    if textDoesNotFit { typing?.setAccessibilityHelp(textFitHint) }
     invalidate()
   }
 
@@ -351,6 +359,15 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     if longImage { c.clip(to: pageBounds.insetBy(dx: -5, dy: -5)) }
     NSColor.white.setStroke()
     NSBezierPath(rect: r).stroke()
+    if textDoesNotFit, let field = typing {
+      c.restoreGState()
+      let below = field.frame.maxY + 6
+      let above = field.frame.minY - Self.labelHeight - 6
+      label(
+        textFitHint, x: field.frame.minX,
+        y: below + Self.labelHeight <= safeArea.maxY ? below : above)
+      return
+    }
     guard !hiddenTools, textRegions == nil else {
       c.restoreGState()
       return
@@ -648,6 +665,10 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     return false
   }
 
+  func controlTextDidChange(_ notification: Notification) {
+    if textDoesNotFit { textDoesNotFit = false }
+  }
+
   func commitText() -> Bool {
     guard let field = typing, var current = editor.selection else { return true }
     guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
@@ -658,12 +679,13 @@ final class CaptureView: NSView, NSTextFieldDelegate {
           text, at: anchor, in: current.rect, scale: space.scale,
           ink: selectedMark?.ink ?? ink, fontSize: selectedMark?.width)
       else {
-        let alert = NSAlert()
-        alert.window.level = .pinKitDialog
-        alert.messageText = tr("选区放不下这些文字")
-        alert.informativeText = tr("请缩短文字，或取消输入后扩大选区。")
-        alert.runModal()
-        window?.makeFirstResponder(field)
+        if field.currentEditor() == nil { window?.makeFirstResponder(field) }
+        textDoesNotFit = true
+        NSAccessibility.post(
+          element: field, notification: .announcementRequested,
+          userInfo: [
+            .announcement: textFitHint, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+          ])
         return false
       }
       if let selectedIndex { current.replace(selectedIndex, with: mark) } else { current.add(mark) }
@@ -674,6 +696,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   }
 
   private func endText() {
+    textDoesNotFit = false
     typing?.removeFromSuperview()
     typing = nil
     window?.makeFirstResponder(self)
