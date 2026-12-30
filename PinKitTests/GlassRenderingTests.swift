@@ -86,7 +86,7 @@ final class GlassRenderingTests: XCTestCase {
     throws
   {
     let ratio = try contrast(in: image, x: x, y: y)
-    print("Hint contrast", name, ratio)
+    print("Hint contrast", name, ratio, x, y)
     XCTAssertGreaterThanOrEqual(ratio, 4.5, name)
   }
 

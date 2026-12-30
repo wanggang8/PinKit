@@ -233,7 +233,7 @@ struct TextToolView: View {
         Text(message).foregroundStyle(Color.issueText)
           #if DEBUG
             .onGeometryChange(for: CGRect.self) {
-              $0.frame(in: .global)
+              $0.frame(in: .named("textTool"))
             } action: {
               tools.errorFrame = $0
             }
@@ -256,7 +256,7 @@ struct TextToolView: View {
           .font(.callout).foregroundStyle(Color.supportingText).lineLimit(2)
           #if DEBUG
             .onGeometryChange(for: CGRect.self) {
-              $0.frame(in: .global)
+              $0.frame(in: .named("textTool"))
             } action: {
               tools.hintFrame = $0
             }
@@ -270,9 +270,9 @@ struct TextToolView: View {
         Button(tr("复制并关闭  ⌘↩"), action: commit)
           .primaryAction().disabled(tools.formatting || tools.content.isEmpty)
       }
-    }.frame(minWidth: 490, minHeight: 250).padding(InteractionStyle.panelInset).onAppear {
-      focused = true
-    }
+    }.frame(minWidth: 490, minHeight: 250).padding(InteractionStyle.panelInset)
+      .coordinateSpace(name: "textTool")
+      .onAppear { focused = true }
   }
 }
 
