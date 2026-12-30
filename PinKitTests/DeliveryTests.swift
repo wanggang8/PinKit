@@ -13,7 +13,7 @@ private final class CaptureFixture {
   let suite = UUID().uuidString
   let defaults: UserDefaults
   let frame: FrozenDisplay
-  var alerts: [NSAlert] = []
+  var alerts: [CaptureController.Alert] = []
   var failures: [String] = []
   var history: HistoryService { settings.history }
   var pins: PinBoard { session.pins }
@@ -315,8 +315,12 @@ extension DeliveryTests {
     f.session.start()
     XCTAssertNil(f.session.task)
     let alert = try XCTUnwrap(f.alerts.first)
+    XCTAssertEqual(alert.buttons.count, 2)
     XCTAssertEqual(alert.buttons.first?.title, "继续编辑")
     XCTAssertEqual(alert.buttons.first?.keyEquivalent, "\r")
+    XCTAssertEqual(alert.buttons.first?.hasDestructiveAction, false)
+    XCTAssertEqual(alert.buttons.last?.title, "放弃并新截")
+    XCTAssertEqual(alert.buttons.last?.keyEquivalent, "")
     XCTAssertTrue(alert.buttons.last?.hasDestructiveAction == true)
     XCTAssertEqual(view.editor.selection, state)
     XCTAssertEqual(editor.stringValue, "未确认文字")

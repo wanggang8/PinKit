@@ -59,6 +59,19 @@ extension XCTestCase {
     }
   }
 
+  private func clickSheetControl(_ id: String, in sheet: NSWindow, history: HistoryService)
+    async throws
+  {
+    try await waitUntil {
+      sheet.isKeyWindow && sheet.occlusionState.contains(.visible)
+        && history.optionFrames[id]?.isEmpty == false
+    }
+    let frame = try XCTUnwrap(history.optionFrames[id])
+    let bounds = try XCTUnwrap(sheet.contentView).bounds
+    XCTAssertTrue(bounds.contains(frame))
+    try click(sheet, at: CGPoint(x: frame.midX, y: bounds.height - frame.midY))
+  }
+
   func testHistoryClearCancelAndConfirm() async throws {
     try await withPreferences { prefs, board in
       let store = prefs.history.store
@@ -78,6 +91,7 @@ extension XCTestCase {
       window.makeKeyAndOrderFront(nil)
       try await Task.sleep(for: .milliseconds(200))
       for answer in ["取消", "清除未收藏", "清空全部历史"] {
+        prefs.history.optionFrames.removeAll()
         try click(window, at: CGPoint(x: 60, y: 27))
         try await waitUntil { window.attachedSheet?.isKeyWindow == true }
         let dialog = try XCTUnwrap(window.attachedSheet)
@@ -85,10 +99,11 @@ extension XCTestCase {
           try await attach(dialog, "ClearHistory")
         }
         if answer == "清空全部历史" {
-          try click(dialog, at: CGPoint(x: 28, y: 69))
+          try await clickSheetControl("clear.includeFavorites", in: dialog, history: prefs.history)
           try await Task.sleep(for: .milliseconds(100))
         }
-        try click(dialog, at: CGPoint(x: dialog.frame.width - (answer == "取消" ? 145 : 60), y: 32))
+        try await clickSheetControl(
+          answer == "取消" ? "clear.cancel" : "clear.confirm", in: dialog, history: prefs.history)
         try await waitUntil { window.attachedSheet == nil && window.isKeyWindow }
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(window.attachedSheet)
@@ -122,18 +137,12 @@ extension XCTestCase {
       try await waitUntil { window.attachedSheet?.isKeyWindow == true }
       let options = try XCTUnwrap(window.attachedSheet)
       if #available(macOS 14.4, *) { try await attach(options, "ClipboardOptions") }
-      @MainActor func clickOption(_ id: String) throws {
-        let frame = try XCTUnwrap(prefs.history.optionFrames[id])
-        let root = try XCTUnwrap(options.contentView)
-        XCTAssertTrue(root.bounds.contains(frame))
-        try click(options, at: CGPoint(x: frame.midX, y: root.bounds.height - frame.midY))
-      }
-      try clickOption("files")
+      try await clickSheetControl("files", in: options, history: prefs.history)
       try await waitUntil { prefs.history.policy.files == true }
       XCTAssertNotEqual(prefs.history.policy.rapid, true)
-      try clickOption("rapid")
+      try await clickSheetControl("rapid", in: options, history: prefs.history)
       try await waitUntil { prefs.history.policy.rapid == true }
-      try clickOption("remove-com.apple.safari")
+      try await clickSheetControl("remove-com.apple.safari", in: options, history: prefs.history)
       try await waitUntil { prefs.history.policy.exclusions == ["com.apple.textedit"] }
       try click(options, at: CGPoint(x: 365, y: 32))
       try await waitUntil { window.attachedSheet == nil }
@@ -459,12 +468,19 @@ extension PanelInteractionTests {
           panel.sendEvent(event)
         }
       }
-      @MainActor @discardableResult func toolbar(_ label: String) throws -> NSView {
+      @MainActor @discardableResult func toolbar(_ label: String) async throws -> NSView {
         view.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
         let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == label })
         XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, label)
-        try click(
-          panel, at: button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+        let center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+        try await waitUntil {
+          let point = panel.convertPoint(toScreen: button.convert(center, to: nil))
+          return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+            == panel.windowNumber
+        }
+        XCTAssertTrue(view.hitTest(button.convert(center, to: view.superview)) === button, label)
+        try click(panel, at: button.convert(center, to: nil))
         return button
       }
       try await waitUntil { panel.isKeyWindow && panel.firstResponder === view }
@@ -472,9 +488,9 @@ extension PanelInteractionTests {
       let pixels = view.bounds.insetBy(dx: 0.5, dy: 0.5)
       try drag(pixels.origin, CGPoint(x: pixels.maxX, y: pixels.maxY))
       XCTAssertEqual(view.editor.selection?.rect, view.bounds)
-      let markup = try toolbar("标注")
+      let markup = try await toolbar("标注")
       try await waitUntil { markup.accessibilityValue() as? Int == 1 }
-      let arrow = try toolbar("箭头")
+      let arrow = try await toolbar("箭头")
       try await waitUntil { arrow.accessibilityValue() as? Int == 1 }
       try drag(CGPoint(x: 75, y: 65), CGPoint(x: 310, y: 270))
       XCTAssertEqual(view.editor.selection?.marks.count, 1)
@@ -498,7 +514,7 @@ extension PanelInteractionTests {
       let png = try Data(contentsOf: file)
       XCTAssertEqual(png, try Renderer.png(source.image, selection: selection))
       XCTAssertEqual(board.writes, 0)
-      try toolbar("复制图片 ⌘C")
+      try await toolbar("复制图片 ⌘C")
       try await waitUntil { session.activeCanvas == nil }
       XCTAssertEqual(board.items.first?.data(forType: .png), png)
       XCTAssertEqual(board.writes, 1)

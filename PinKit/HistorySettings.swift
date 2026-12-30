@@ -191,13 +191,13 @@ private struct PermissionSettings: View {
 }
 
 extension View {
-  @MainActor fileprivate func clipboardControl(_ name: String, in history: HistoryService)
+  @MainActor fileprivate func sheetControl(_ name: String, in history: HistoryService)
     -> some View
   {
     let control = accessibilityIdentifier(name)
     #if DEBUG
       return control.onGeometryChange(for: CGRect.self) {
-        $0.frame(in: .named("clipboardOptions"))
+        $0.frame(in: .named("historySheet"))
       } action: {
         history.optionFrames[name] = $0
       }
@@ -219,13 +219,13 @@ private struct ClipboardOptions: View {
         settingSwitch(
           tr("记录文件路径"),
           Binding(get: { history.policy.files == true }, set: { history.policy.files = $0 })
-        ).clipboardControl("files", in: history)
+        ).sheetControl("files", in: history)
       }
       SettingsRow("bolt", tr("快速连续复制"), tr("更频繁地检查剪贴板，会增加耗电。")) {
         settingSwitch(
           tr("快速连续复制"),
           Binding(get: { history.policy.rapid == true }, set: { history.policy.rapid = $0 })
-        ).clipboardControl("rapid", in: history)
+        ).sheetControl("rapid", in: history)
       }
       HStack {
         Text(tr("排除应用")).fontWeight(.medium)
@@ -246,7 +246,7 @@ private struct ClipboardOptions: View {
               history.policy.excluded = ids.filter { $0 != id }.joined(separator: ", ")
             } label: {
               Image(systemName: "minus.circle")
-            }.buttonStyle(.plain).accessibilityLabel(tr("移除排除项 %@", id)).clipboardControl(
+            }.buttonStyle(.plain).accessibilityLabel(tr("移除排除项 %@", id)).sheetControl(
               "remove-" + id, in: history)
           }.padding(.vertical, 3)
         }.frame(height: 128)
@@ -259,7 +259,7 @@ private struct ClipboardOptions: View {
         Spacer()
         Button(tr("完成")) { dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
       }
-    }.padding(20).frame(width: 410).coordinateSpace(name: "clipboardOptions")
+    }.padding(20).frame(width: 410).coordinateSpace(name: "historySheet")
   }
 
   private func chooseApplication() {
@@ -291,16 +291,18 @@ private struct ClearHistorySheet: View {
       Text(tr("默认保留收藏。清理后无法撤销，不影响剪贴板、已保存文件和贴图。"))
         .foregroundStyle(Color.supportingText).fixedSize(horizontal: false, vertical: true)
       Toggle(tr("同时删除收藏"), isOn: $includeFavorites)
+        .sheetControl("clear.includeFavorites", in: history)
       HStack {
         Spacer()
         Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+          .sheetControl("clear.cancel", in: history)
         Button(includeFavorites ? tr("清空全部历史") : tr("清除未收藏"), role: .destructive) {
           let keep = !includeFavorites
           dismiss()
           Task { await history.clear(keepingStars: keep) }
-        }
+        }.sheetControl("clear.confirm", in: history)
       }
-    }.padding(20).frame(width: 380)
+    }.padding(20).frame(width: 380).coordinateSpace(name: "historySheet")
   }
 }
 

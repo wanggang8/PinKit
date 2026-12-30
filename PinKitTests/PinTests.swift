@@ -144,7 +144,7 @@ extension PinTests {
     let board = TestBoard()
     let pins = PinBoard(clipboard: Clipboard(board))
     defer { for pin in pins.windows { pin.close() } }
-    let original = try sampleClip(width: 920)
+    let original = try sampleClip(width: 640)
     try pins.pin(original)
     let pin = try XCTUnwrap(pins.windows.first)
     let picture = try XCTUnwrap(pin.contentView?.subviews.first { $0 is NSImageView })
@@ -173,6 +173,14 @@ extension PinTests {
     gesture.amount = 0.1
     picture.magnify(with: gesture)
     XCTAssertEqual(pin.zoom, zoom * 1.1, accuracy: 0.001)
+    let area = try XCTUnwrap(pin.screen).visibleFrame
+    let originalSize = CGSize(
+      width: pin.frame.width / pin.zoom, height: pin.frame.height / pin.zoom)
+    gesture.amount = 1
+    picture.magnify(with: gesture)
+    XCTAssertEqual(
+      pin.zoom, min(1.6, area.width / originalSize.width, area.height / originalSize.height),
+      accuracy: 0.002)
     let double = try XCTUnwrap(
       NSEvent.mouseEvent(
         with: .leftMouseDown, location: gesture.locationInWindow, modifierFlags: [], timestamp: 0,

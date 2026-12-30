@@ -33,7 +33,26 @@ final class CaptureController {
   var freeze: () async throws -> [FrozenDisplay] = ScreenCapture().freeze
   var onPermissionNeeded: (Bool) -> Void = { _ in }
   var savePNG: (Data) async throws -> Bool = ImageOutput.save
-  var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { alert in
+  struct Alert {
+    struct Button {
+      let title: String
+      var keyEquivalent = ""
+      var hasDestructiveAction = false
+    }
+    let title: String
+    let informativeText: String
+    var buttons: [Button] = []
+  }
+
+  var presentAlert: (Alert) -> NSApplication.ModalResponse = { prompt in
+    let alert = NSAlert()
+    alert.messageText = prompt.title
+    alert.informativeText = prompt.informativeText
+    for action in prompt.buttons {
+      let button = alert.addButton(withTitle: action.title)
+      button.keyEquivalent = action.keyEquivalent
+      button.hasDestructiveAction = action.hasDestructiveAction
+    }
     alert.window.level = .pinKitDialog
     return alert.runModal()
   }
@@ -307,11 +326,12 @@ final class CaptureController {
 
   private func mayReplaceCanvas() -> Bool {
     if let canvas = activeCanvas, canvas.hasEdits {
-      let alert = NSAlert()
-      alert.messageText = tr("要开始新的截图吗？")
-      alert.informativeText = tr("新截图会丢弃当前标注和撤销记录。")
-      alert.addButton(withTitle: tr("继续编辑")).keyEquivalent = "\r"
-      alert.addButton(withTitle: tr("放弃并新截")).hasDestructiveAction = true
+      let alert = Alert(
+        title: tr("要开始新的截图吗？"), informativeText: tr("新截图会丢弃当前标注和撤销记录。"),
+        buttons: [
+          .init(title: tr("继续编辑"), keyEquivalent: "\r"),
+          .init(title: tr("放弃并新截"), hasDestructiveAction: true),
+        ])
       guard presentAlert(alert) == .alertSecondButtonReturn else { return false }
     }
     return true
@@ -628,9 +648,6 @@ final class CaptureController {
 
   private func report(_ error: Error) {
     NSApp.activate(ignoringOtherApps: true)
-    let alert = NSAlert()
-    alert.messageText = tr("未能完成截图")
-    alert.informativeText = error.localizedDescription
-    _ = presentAlert(alert)
+    _ = presentAlert(Alert(title: tr("未能完成截图"), informativeText: error.localizedDescription))
   }
 }

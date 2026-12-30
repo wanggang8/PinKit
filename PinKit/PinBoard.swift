@@ -101,7 +101,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     original = CGSize(width: pixels.width * scale, height: pixels.height * scale)
     let previewScale = min(1, sqrt((1280 * 720) / (pixels.width * pixels.height)))
     initialZoom = min(1, previewScale / (scale * screen.backingScaleFactor))
-    showingPreview = initialZoom < 1
+    // A small screen can fit the preview at 100% of the window's available size.
+    showingPreview = previewScale < 1
     let limit = showingPreview ? Int(ceil(max(pixels.width, pixels.height) * previewScale)) : nil
     let image = try Clip.decode(source: source, maxSize: limit)
     self.saves = saves
@@ -275,7 +276,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     let factor = min(
       max(0.4 * initialZoom, min(1.6, value)), area.width / original.width,
       area.height / original.height)
-    if showingPreview && factor > initialZoom {
+    if showingPreview && (factor > initialZoom || factor == 1) {
       do {
         picture.image = NSImage(cgImage: try clip.image(), size: original)
         showingPreview = false
