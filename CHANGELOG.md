@@ -1,6 +1,6 @@
 # 更新记录 · Changelog
 
-## 0.5.1 · 正式版 / Release
+## [0.5.1](https://github.com/wanggang8/PinKit/releases/tag/v0.5.1) · 正式版 / Release
 
 - **升级前请退出拾屏。** 0.5.1 首次打开 0.5.0 的历史库会重建索引，保留记录和收藏。0.5.0 无法读取升级后的库。如需回退，请先备份整个 `~/Library/Application Support/PinKit/History/` 目录。更早版本的 `history.sqlite` 不会导入。
 - 历史每次读取 100 条摘要，新增中文单字和双字索引。连续输入时复用已完成的搜索结果，修改关键词可以中断长文搜索。
