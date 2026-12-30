@@ -361,6 +361,9 @@ struct HistoryView: View {
         .accessibilityAddTraits(model.selected == row.id ? .isSelected : [])
         .accessibilityHint(hint)
         .help(hint)
+      if row.kind.isImage && !row.unavailable { icon("pin", tr("直接贴图"), .pin, row) }
+      icon("trash", tr("移除"), .remove, row)
+      icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
       Button {
         model.preview(row.id)
         search = true
@@ -370,9 +373,6 @@ struct HistoryView: View {
           .frame(width: 24, height: 30).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("仅预览，不复制")).accessibilityLabel(tr("预览 %@", row.title))
         .focused($focusedRow, equals: RowFocus(id: row.id, action: nil))
-      if row.kind.isImage && !row.unavailable { icon("pin", tr("直接贴图"), .pin, row) }
-      icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
-      icon("trash", tr("移除"), .remove, row)
     }.padding(.horizontal, 7)
       .contentShape(Rectangle())
       .onHover { inside in

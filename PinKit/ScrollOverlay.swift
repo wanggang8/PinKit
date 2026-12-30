@@ -250,7 +250,7 @@ private struct ScrollBar: View {
     case .running: return direction == .up ? tr("正在向上滚动…") : tr("正在向下滚动…")
     case .permission:
       if settingsUnavailable { return tr("请在系统设置中打开「%@」", PrivacyPane.appControl.name) }
-      return tr("可手动滚动，授权后重开拾屏")
+      return tr("可直接手动滚动")
     case .covered: return tr("请移开工具栏，再点继续")
     case .blocked: return tr("无法自动滚动，请手动滚动")
     case .stalled: return autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或复制")
@@ -268,6 +268,9 @@ private struct ScrollBar: View {
   }
 
   private var detail: String {
+    if autoScroll.state == .permission, model.interruption == nil {
+      return settingsUnavailable ? status : tr("可手动滚动，授权后重开拾屏")
+    }
     guard let p = model.progress else { return status }
     let size = "\(p.width) × \(p.height) px"
     let added = p.height - model.initialHeight

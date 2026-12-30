@@ -176,10 +176,11 @@ extension XCTestCase {
     auto.update(.ready, height: progress.height, receivedAt: .now)
     controls.appearance = NSAppearance(named: .aqua)
     try await attach(controls, "Scroll-Ready")
+    let downFrame = try XCTUnwrap(model.buttonFrames["scroll.down"])
     LanguageSettings.shared.apply(.english)
     try await attach(controls, "Scroll-ReadyEN")
     LanguageSettings.shared.apply(.chinese)
-    try await waitUntil { model.buttonFrames["scroll.down"] != nil }
+    try await waitUntil { model.buttonFrames["scroll.down"] == downFrame }
     XCTAssertTrue(events.isEmpty)
     try clickScrollButton("scroll.down", on: model, in: controls)
     try await waitUntil { events == [.down] }
@@ -532,7 +533,10 @@ extension PanelInteractionTests {
             pressure: 0)))
       XCTAssertEqual(panel.model.selected, rows.last?.id)
       XCTAssertEqual(board.writes, 0)
-      panel.model.preview(first.id)
+      let firstRow = try XCTUnwrap(panel.model.rowFrames[first.id])
+      try click(panel, at: CGPoint(x: firstRow.maxX - 19, y: panel.frame.height - firstRow.midY))
+      try await waitUntil { panel.model.selected == first.id }
+      XCTAssertEqual(board.writes, 0)
       try key(kVK_DownArrow, "\u{F701}", in: panel)
       try await Task.sleep(for: .milliseconds(180))
       XCTAssertEqual(panel.model.current?.title, "line-2")

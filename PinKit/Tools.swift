@@ -338,6 +338,10 @@ final class TextToolPanel: NSPanel {
   }
 }
 
+private final class NoticeContent<Content: View>: NSHostingView<Content> {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @MainActor final class Notice {
   private(set) var panel: NSPanel?
   #if DEBUG
@@ -364,7 +368,7 @@ final class TextToolPanel: NSPanel {
 
   func show(_ text: String, near canvas: CaptureView? = nil, open: (() -> Void)? = nil) {
     dismiss()
-    let content = NSHostingView(
+    let content = NoticeContent(
       rootView: HStack(spacing: 12) {
         Text(text).lineLimit(2)
         if let open {
@@ -375,6 +379,7 @@ final class TextToolPanel: NSPanel {
             Text(tr("编辑")).fontWeight(.semibold).foregroundStyle(.white)
               .padding(.horizontal, 12).padding(.vertical, 6)
               .background(Color(nsColor: InteractionStyle.primary), in: Capsule())
+              .contentShape(Capsule())
           }.buttonStyle(.plain)
             #if DEBUG
               .onGeometryChange(for: CGRect.self) {
@@ -412,6 +417,9 @@ final class TextToolPanel: NSPanel {
       contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
     p.level = .popUpMenu
+    p.becomesKeyOnlyIfNeeded = true
+    p.animationBehavior = .none
+    p.ignoresMouseEvents = open == nil
     p.isOpaque = false
     p.backgroundColor = .clear
     p.hidesOnDeactivate = false

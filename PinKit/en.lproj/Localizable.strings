@@ -211,6 +211,7 @@
 "授权设置…" = "Settings…";
 "无法自动滚动，请手动滚动" = "Auto scroll unavailable. Scroll manually.";
 "在框内滚动" = "Scroll in the selection";
+"可直接手动滚动" = "Scroll manually";
 "自动" = "Auto";
 "已截 %d px" = "Captured %d px";
 "请在系统设置中打开「%@」" = "Open %@ in Settings";

@@ -70,10 +70,14 @@ import XCTest
       XCTAssertEqual(board.writes, 1)
       let notice = session.notice
       let panel = try XCTUnwrap(notice.panel)
-      try await waitUntil { !notice.actionFrame.isEmpty }
+      panel.displayIfNeeded()
+      try await waitUntil { panel.occlusionState.contains(.visible) && !notice.actionFrame.isEmpty }
       let frame = notice.actionFrame
       let bounds = try XCTUnwrap(panel.contentView).bounds
       XCTAssertTrue(bounds.contains(frame))
+      XCTAssertFalse(panel.isKeyWindow)
+      XCTAssertFalse(panel.ignoresMouseEvents)
+      print("OCR notice action", frame, "in", bounds)
       XCTAssertFalse(NSApp.windows.contains { $0 is TextToolPanel && $0.isVisible })
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = try XCTUnwrap(
@@ -84,6 +88,7 @@ import XCTest
             pressure: 1))
         NSApp.postEvent(event, atStart: false)
       }
+      try await waitUntil { notice.panel == nil }
       try await waitUntil {
         NSApp.keyWindow is TextToolPanel && NSApp.keyWindow?.firstResponder is NSTextView
       }
