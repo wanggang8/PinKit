@@ -33,7 +33,10 @@ final class CaptureController {
   var freeze: () async throws -> [FrozenDisplay] = ScreenCapture().freeze
   var onPermissionNeeded: (Bool) -> Void = { _ in }
   var savePNG: (Data) async throws -> Bool = ImageOutput.save
-  var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+  var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { alert in
+    alert.window.level = .pinKitDialog
+    return alert.runModal()
+  }
   var recognizeText: @MainActor (CGImage, CGRect) async throws -> String = {
     [recognizer = TextRecognizer()] in try await recognizer.recognize($0, rect: $1)
   }
@@ -305,7 +308,6 @@ final class CaptureController {
   private func mayReplaceCanvas() -> Bool {
     if let canvas = activeCanvas, canvas.hasEdits {
       let alert = NSAlert()
-      alert.window.level = .pinKitDialog
       alert.messageText = tr("要开始新的截图吗？")
       alert.informativeText = tr("新截图会丢弃当前标注和撤销记录。")
       alert.addButton(withTitle: tr("继续编辑")).keyEquivalent = "\r"
@@ -626,7 +628,6 @@ final class CaptureController {
   private func report(_ error: Error) {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.window.level = .pinKitDialog
     alert.messageText = tr("未能完成截图")
     alert.informativeText = error.localizedDescription
     _ = presentAlert(alert)
