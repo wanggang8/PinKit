@@ -139,30 +139,32 @@ private struct PermissionSettings: View {
             if paste.enabled { link(.appControl, allowed: trusted) }
             settingSwitch(tr("智能粘贴历史文字"), $paste.enabled)
           }
-          if paste.enabled && trusted {
-            HStack {
-              Text(tr("网页兼容粘贴"))
-              Text(verbatim: "⌘V").font(.callout).foregroundStyle(Color.supportingText)
-              Spacer()
-              settingSwitch(tr("网页兼容粘贴"), $paste.webPaste)
-                .accessibilityHint(tr("核对输入框后，向原应用发送 ⌘V。"))
-            }
-            .padding(.leading, 32).padding(.bottom, 10)
-            .help(tr("核对输入框后，向原应用发送 ⌘V。"))
-          }
           if paste.enabled && !trusted {
             Text(PrivacyPane.granular ? tr("当前仅复制。请在系统设置中按应用授权。") : tr("需要辅助功能权限，当前仅复制。"))
               .font(.callout).foregroundStyle(Color.issueText).padding(.leading, 32).padding(
                 .bottom, 8)
           }
           Divider().padding(.leading, 32)
-          SettingsRow("display", tr("屏幕录制"), screen ? nil : tr("允许录屏后，退出并重新打开拾屏。")) {
-            if screen {
-              Label(tr("已允许"), systemImage: "checkmark.circle.fill")
-                .labelStyle(.titleAndIcon).foregroundStyle(Color.supportingText).font(.callout)
+          DisclosureGroup(tr("屏幕录制与高级选项")) {
+            if paste.enabled && trusted {
+              HStack {
+                Text(tr("网页兼容粘贴"))
+                Text(verbatim: "⌘V").font(.callout).foregroundStyle(Color.supportingText)
+                Spacer()
+                settingSwitch(tr("网页兼容粘贴"), $paste.webPaste)
+                  .accessibilityHint(tr("核对输入框后，向原应用发送 ⌘V。"))
+              }
+              .padding(.leading, 32).padding(.bottom, 10)
+              .help(tr("核对输入框后，向原应用发送 ⌘V。"))
             }
-            link(.screen, allowed: screen)
-          }
+            SettingsRow("display", tr("屏幕录制"), screen ? nil : tr("允许录屏后，退出并重新打开拾屏。")) {
+              if screen {
+                Label(tr("已允许"), systemImage: "checkmark.circle.fill")
+                  .labelStyle(.titleAndIcon).foregroundStyle(Color.supportingText).font(.callout)
+              }
+              link(.screen, allowed: screen)
+            }
+          }.padding(.vertical, 8)
           if let failed {
             Text(tr("请在系统设置的隐私与安全中打开「%@」。", failed.name))
               .font(.callout).foregroundStyle(Color.issueText).padding(.leading, 32)

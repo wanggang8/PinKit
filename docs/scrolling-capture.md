@@ -1,5 +1,7 @@
 # 滚动截图的方向、进度与恢复
 
+先框选，直接在框内滚动，点「复制长图」结束。自动方向、补帧和编辑只在需要时使用。把鼠标停在工具栏的状态上可查看尺寸和新增高度。
+
 ## 为什么会刚开始就停下
 
 0.4.4 在收到第一段向下位移后，如果下一帧反向移动，哪怕只有一个像素，也会取消下一步并禁用按钮。页面位置恢复后，需要用户再次操作。可以用合成图按 0、218、217、218 像素的相对位置复现。这个序列可以验证程序的反应，无法仅凭一张静态截图推断具体应用的动画轨迹。
@@ -10,7 +12,7 @@
 | --- | --- | --- |
 | [BetterShot 的滚动采集](https://github.com/KartikLabhshetwar/better-shot/blob/0e005e9ce4bcf0c35f6672367e659039bbb85f90/Sources/Capture/ScrollCaptureController.swift#L164-L184) | 自动滚动后等待画面稳定 | 从现有采集流取最新帧，限制等待时间，避免不断变化的页面无限等待 |
 | [MSnip 的方向和位移判断](https://github.com/xy-tuoren/MSnip/blob/58864d749363a09835ccaed45324d5e582160036/Sources/MSnipCore/ScrollAutoPilot.swift#L158-L238) | 把滚动请求与实际位移分开 | 只有确认新增内容后才自动发送下一步。明显回退时先停下，交给用户决定是否继续 |
-| [Snow Shot 滚动截图指南](https://snowshot.top/guides/capture/scrolling.html) | 在选区旁预览，停止自动滚动后可以检查并继续 | 保留当前结果，工具栏显示净增加的像素，预览框标记最近接上的一段 |
+| [Snow Shot 滚动截图指南](https://snowshot.top/guides/capture/scrolling.html) | 在选区旁预览，停止自动滚动后可以检查并继续 | 保留当前结果，工具栏提示显示净增加的像素，预览框标记最近接上的一段 |
 | [NeatShot 滚动预览](https://neatshot.app/features/scrolling-capture/) | 让用户看见已经拼接的范围 | 页面总长度未知时，显示实际尺寸与新增高度，不猜测完成百分比 |
 
 ## 0.4.5 的操作规则

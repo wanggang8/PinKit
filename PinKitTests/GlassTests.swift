@@ -111,7 +111,7 @@ extension GlassTests {
     surface.apply(reduceTransparency: false, increaseContrast: false, reduceMotion: false)
     let glass = try XCTUnwrap(surface.subviews.first as? NSGlassEffectView)
     let tool = try XCTUnwrap(
-      surface.controls.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "箭头" })
+      surface.controls.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "标注" })
     for appearance in [NSAppearance.Name.aqua, .darkAqua, .aqua] {
       panel.appearance = NSAppearance(named: appearance)
       panel.contentView?.layoutSubtreeIfNeeded()

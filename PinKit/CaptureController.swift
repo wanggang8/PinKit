@@ -440,7 +440,8 @@ final class CaptureController {
             self.reviewResult(view)
           } else {
             if action == .finish { self.returnFromText(view, copied: true) }
-            self.notice.show(tr("文字已复制"), near: view)
+            self.notice.show(
+              tr("文字已复制"), near: view, open: action == .finish ? self.editResult : nil)
           }
           return true
         }
@@ -518,7 +519,7 @@ final class CaptureController {
           return
         }
         if let view { returnFromText(view, copied: true) }
-        notice.show(tr("文字已复制"))
+        notice.show(tr("文字已复制"), open: editResult)
       } catch {
         guard recognition != nil && !Task.isCancelled else { return }
         endRecognition()

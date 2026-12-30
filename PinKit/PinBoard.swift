@@ -78,8 +78,6 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   private let dimensions: String
   private(set) lazy var controlSurface = ToolbarSurface(controls: controls, radius: 19)
   var imageOpacity: CGFloat { picture.alphaValue }
-  private let percent = NSButton()
-  private let opacity = NSSlider()
   private let original: CGSize
   private let initialZoom: CGFloat
   private var showingPreview: Bool
@@ -164,23 +162,6 @@ final class PinWindow: NSPanel, NSWindowDelegate {
       b.widthAnchor.constraint(equalToConstant: 25).isActive = true
       return b
     }
-    controls.addArrangedSubview(button("minus", "缩小", #selector(smaller)))
-    percent.title = "100%"
-    percent.isBordered = false
-    labels.append((percent, "恢复原始大小"))
-    percent.target = self
-    percent.action = #selector(restore)
-    percent.widthAnchor.constraint(equalToConstant: 44).isActive = true
-    controls.addArrangedSubview(percent)
-    controls.addArrangedSubview(button("plus", "放大", #selector(larger)))
-    opacity.minValue = 0.25
-    opacity.maxValue = 1
-    opacity.doubleValue = 1
-    opacity.target = self
-    opacity.action = #selector(changeOpacity)
-    labels.append((opacity, "透明度"))
-    opacity.widthAnchor.constraint(equalToConstant: 66).isActive = true
-    controls.addArrangedSubview(opacity)
     controls.addArrangedSubview(button("text.viewfinder", "复制文字", #selector(recognize)))
     controls.addArrangedSubview(button("doc.on.doc", "复制图片 ⌘C", #selector(copyPin)))
     controls.addArrangedSubview(button("lock", "锁定并穿透", #selector(lockPin)))
@@ -286,12 +267,6 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     target.origin.x = min(max(area.minX, target.minX), area.maxX - target.width)
     target.origin.y = min(max(area.minY, target.minY), area.maxY - target.height)
     setFrame(target, display: true)
-    percent.attributedTitle = NSAttributedString(
-      string: "\(Int((zoom*100).rounded()))%",
-      attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-        .foregroundColor: NSColor(name: nil) { $0.darkControls ? .white : .black },
-      ])
     showControls(!controlSurface.isHidden)
   }
 
@@ -325,10 +300,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   @objc private func smaller() { resize(to: zoom - 0.1, anchor: picture.bounds.center) }
   @objc private func larger() { resize(to: zoom + 0.1, anchor: picture.bounds.center) }
   @objc func restore() { resize(to: 1, anchor: picture.bounds.center) }
-  @objc func changeOpacity() { picture.alphaValue = opacity.doubleValue }
   func adjustOpacity(_ delta: CGFloat) {
-    opacity.doubleValue += delta
-    changeOpacity()
+    picture.alphaValue = min(1, max(0.25, picture.alphaValue + delta))
   }
   @objc private func fade() { adjustOpacity(-0.1) }
   @objc private func brighten() { adjustOpacity(0.1) }

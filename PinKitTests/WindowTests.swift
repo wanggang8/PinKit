@@ -50,6 +50,9 @@ final class WindowTests: XCTestCase {
     let buttons = bar.subviews.compactMap { $0 as? NSButton }
     XCTAssertTrue(buttons.allSatisfy { $0.image != nil })
     let arrow = try XCTUnwrap(buttons.first { $0.toolTip == "箭头" })
+    XCTAssertTrue(arrow.isHidden)
+    try XCTUnwrap(buttons.first { $0.toolTip == "标注" }).performClick(nil)
+    XCTAssertFalse(arrow.isHidden)
     arrow.performClick(nil)
     try move(.leftMouseDown, .init(x: 125, y: 140), in: view)
     try move(.leftMouseUp, .init(x: 304, y: 321), in: view)
@@ -103,7 +106,8 @@ extension WindowTests {
         XCTAssertLessThanOrEqual(bar.frame.width, CGFloat(width))
         let visible = buttons.filter { !$0.isHidden }
         XCTAssertEqual(visible.contains { $0.toolTip == tr("矩形") }, expanded)
-        XCTAssertTrue(visible.contains { $0.toolTip == tr("箭头") })
+        XCTAssertEqual(visible.contains { $0.toolTip == tr("箭头") }, expanded)
+        if !expanded { XCTAssertEqual(visible.count, 7) }
         XCTAssertTrue(visible.contains { $0.toolTip == tr("复制图片 ⌘C") })
         for button in visible {
           XCTAssertTrue(bar.bounds.contains(button.frame))

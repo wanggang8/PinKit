@@ -44,38 +44,37 @@ Open History, Pick Color, Edit JSON or Settings from More Actions in the capture
 
 > These controls are in development. Release 0.5.1 still uses the previous toolbar. See the [design rules](DESIGN.md), [interactive prototype](docs/interaction-prototype.html) and [acceptance checklist](docs/interaction-acceptance.md).
 
-- **Copy text.** Use Copy Text or press O after selecting. A successful copy closes the capture. For standalone text recognition, release to copy or hold ⌥ when releasing to edit first.
+- **Copy text.** Use Copy Text or press O after selecting. A successful copy closes the capture. Click Edit in the notification to revise the result. For standalone text recognition, release to copy or hold ⌥ when releasing to edit first.
 - **Resume editing.** Copying text or a color, or canceling a marked or scrolling capture, keeps one editable draft in memory. Choose Resume Editing in the menu bar. The draft includes the original selection, including pixels under redactions, and its local annotation history. You can discard it. Clearing History, sleeping or quitting removes it too.
-- **Pick lines.** Select Text in Image lets you click or drag across lines. Start with ↑ or ↓ on a visible line, hold Shift to extend, press ⌘C to copy and stay, Return to copy and close or Esc to go back. To copy part of a line, open Edit Text, select the substring and press ⌘C.
-- **Review first.** Click Edit Text or press ⇧O. In both the text and JSON editors, ⌘↩ copies the current text and returns. Esc goes back without copying. Formatting and minifying JSON change only the draft. Use the context menu to edit text from a pin without closing it.
+- **Pick lines.** More Actions → Select Text in Image lets you click or drag across lines. Start with ↑ or ↓ on a visible line, hold Shift to extend, press ⌘C to copy and stay, Return to copy and close or Esc to go back. To copy part of a line, open Edit Text, select the substring and press ⌘C.
+- **Review first.** Choose More Actions → Edit Text or press ⇧O. In both the text and JSON editors, ⌘↩ copies the current text and returns. Esc goes back without copying. Formatting and minifying JSON change only the draft. Use the context menu to edit text from a pin without closing it.
 - **Capture an area.** Click to select the visible rectangle of a highlighted window, or drag for a custom area. Use Tab or Shift-Tab to cycle windows and Return to select one. Tab then focuses the toolbar. Tab or Shift-Tab moves between buttons. Return activates the focused button and Esc returns to the canvas. Hold ⌥ as you release to edit even when quick copying is on. Choose **Capture Last Area** to take a fresh screenshot with the previous bounds.
-- **Edit a mark.** Open Markup to see the tools. The arrow stays visible. Press ⌘↩ while entering a text annotation to commit it and copy the image. Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
-- **Save to a folder.** Use **Quick Save** in More Actions to choose a folder on first use. Later saves there use a unique filename. Press ⇧⌘S or Option-click Save for Quick Save. ⌘S opens the save dialog.
+- **Edit a mark.** Open Markup for arrows, shapes and text. Press ⌘↩ while entering a text annotation to commit it and copy the image. Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
+- **Save to a folder.** Use **Quick Save** in More Actions to choose a folder on first use. Later saves there use a unique filename. Press ⇧⌘S for Quick Save. Press ⌘S or choose More Actions → Save PNG to pick a location.
 - **Use a reference.** Drag a pin to move it. Option-drag to copy its image into another app. Lock it to click through to the app below. Use the padlock to unlock it, or manage all pins from the menu bar. Large images open as smaller previews. Zoom in to load the original or double-click to restore its size within the screen. Copying, saving and dragging use the original image.
 - **Sample a pixel.** Move the pointer, use the arrow keys for one-pixel steps and press Return. Right-click to choose HEX, RGB or HSL. Esc cancels.
-- **Edit text.** Join lines, clean up spaces or restore the original OCR result. Format or minify JSON and locate syntax errors by line and column.
+- **Edit text.** Use Clean Up to join lines, tidy spaces or restore the original OCR result. Format or minify JSON and locate syntax errors by line and column.
 
 ## Capture a scrolling page
 
-<p align="center">
-  <img src="docs/scroll-en.png" width="536" alt="Scrolling Capture toolbar with manual scrolling, Scroll Up and Scroll Down" />
-</p>
+Choose **Scrolling Capture** from the menu bar, select the content, and scroll inside the selection. Click **Copy** when you reach the end you want. You can also press **⇧⌘2**, drag to select, and click Scrolling Capture in the toolbar.
 
-1. Bring the window to the front. Press **⇧⌘2**, select content inside that window, and click **Scrolling Capture** in the toolbar. You can also choose **Scrolling Capture** from the menu bar before selecting the area.
-2. Choose **Scroll Up** to capture older messages or **Scroll Down** to continue down a page. PinKit waits for movement to settle before joining each step. The toolbar shows the image size and how many pixels have been added.
-3. You can also scroll manually in the selection. The first successful join locks the direction. **Pause** keeps the current image. If the page moves back, return to the overlap and resume in the same direction. If the page stops growing, you can wait for new content or choose **Copy**.
-4. If the preview stops growing, scroll back until the two frames overlap. If they still do not match, click **Align**. Move the slider until the edges match across the dashed line. Use the stepper to adjust one pixel at a time. You can switch direction before the first join. Choose **Join** to add the frame or **Back** to discard the adjustment. Missing content cannot be reconstructed.
-5. Choose **Copy** to copy the whole image or **Edit** to review and annotate it. Scroll or use Page Up and Page Down. Home and End jump to the top and bottom.
+<details>
+<summary>Automatic scrolling, annotation and recovery</summary>
 
-Click **Cancel** to discard the capture. During capture, Return and Esc may act on the original window while it has focus.
+- For automatic scrolling, click ↑ or ↓ next to Auto. The first successful join locks the direction. Hover over the status for full dimensions and added height.
+- Click the pencil to annotate or × to cancel. Return and Esc may act on the original window while it has focus.
+- If two frames fail to join, scroll back until the images overlap. If necessary, use Align to match their edges, then click Join. You can also copy what you have so far.
 
 Auto Scroll needs permission to send scroll events. If you just granted access, save temporary work, quit PinKit and reopen it. If you see **Settings…**, you can keep scrolling manually with only Screen Recording access. Opening Settings interrupts capture. Save any content you want to keep first.
 
 Select vertical content on one display. Avoid fixed headers, animations, and repeating patterns. Switching apps interrupts capture. At 32,768 pixels in height or 35,389,440 total pixels, PinKit stops adding content and keeps the current image.
 
+</details>
+
 ## Find the thing you just copied
 
-Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Click the eye or use the arrow keys to lock the preview. Pointer movement never changes the selection. Earlier copies are not imported.
+Choose what to keep in Settings → History & Privacy. Hover, focus a row or right-click to pin images, toggle favorites or remove entries. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Click the eye or use the arrow keys to lock the preview. Pointer movement never changes the selection. Earlier copies are not imported.
 
 **Find a line in a long document.** History fetches 100 summaries per page. One- and two-character Chinese queries use a dedicated index. PinKit shows early matches while checking the rest of each document. It also finds nonconsecutive characters. Jump to the match, page through longer entries and copy the complete text.
 
@@ -95,7 +94,7 @@ The × in the search field clears your query and keeps the current category. Esc
 
 **Smart Paste for text (experimental)** is off by default. Enable it under Settings → History & Privacy. Focus the destination before opening History. When the footer says “paste”, click, press Return or use ⌘1–9 to copy the text and attempt insertion at the original selection. Option-click or Option-Return always copies only. By default, PinKit fills only verified empty web fields in Chrome.
 
-**Web paste compatibility** is off by default. Enable it in the same settings pane after granting access for Smart Paste. When you confirm a history item, PinKit checks the original window, field, and selection again. It sends ⌘V once to the target app. If access is missing or the field cannot be verified, PinKit only copies the text. Password and read-only fields are excluded. Apps can intercept paste shortcuts. PinKit never repeats them. [See tested configurations](docs/compatibility.md#english).
+**Web paste compatibility** is off by default. After granting access for Smart Paste, expand Screen Recording & Advanced Options to enable it. When you confirm a history item, PinKit checks the original window, field, and selection again. It sends ⌘V once to the target app. If access is missing or the field cannot be verified, PinKit only copies the text. Password and read-only fields are excluded. Apps can intercept paste shortcuts. PinKit never repeats them. [See tested configurations](docs/compatibility.md#english).
 
 On macOS 27.3 or later, go to System Settings → Privacy & Security → System & App Protection Override. Click +, select PinKit from Applications and choose only the apps you need. On earlier releases, use Accessibility. [Apple’s permission guide](https://support.apple.com/en-us/149699).
 

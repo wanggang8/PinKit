@@ -239,19 +239,7 @@ struct TextToolView: View {
             }
           #endif
       }
-      HStack(spacing: 8) {
-        if tools.formatting {
-          ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
-          Button(tr("取消"), action: tools.cancelFormatting)
-        } else if tools.editingJSON {
-          Button(tr("压缩")) { format(compact: true) }
-          Button(tr("格式化")) { format(compact: false) }
-        } else {
-          Button(tr("合并换行"), action: tools.mergeLines)
-          Button(tr("整理空格"), action: tools.cleanSpaces)
-          Button(tr("恢复原文"), action: tools.restoreOriginal).disabled(!tools.canRestore)
-        }
-        Spacer()
+      if tools.message == nil {
         Text(origin == .history ? tr("不修改原记录") : tr("草稿仅保留到退出"))
           .font(.callout).foregroundStyle(Color.supportingText).lineLimit(2)
           #if DEBUG
@@ -262,12 +250,24 @@ struct TextToolView: View {
             }
           #endif
       }
-      Divider()
-      HStack {
+      HStack(spacing: 8) {
         Button(origin.backLabel, action: back).help(tr("返回，不复制  Esc"))
         Spacer()
-        Text(tr("⌘C 复制选中内容")).font(.callout).foregroundStyle(Color.supportingText)
+        if tools.formatting {
+          ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
+          Button(tr("停止格式化"), action: tools.cancelFormatting)
+        } else if tools.editingJSON {
+          Button(tr("格式化")) { format(compact: false) }
+          Button(tr("压缩")) { format(compact: true) }
+        } else {
+          Menu(tr("整理")) {
+            Button(tr("合并换行"), action: tools.mergeLines)
+            Button(tr("整理空格"), action: tools.cleanSpaces)
+            Button(tr("恢复原文"), action: tools.restoreOriginal).disabled(!tools.canRestore)
+          }.fixedSize()
+        }
         Button(tr("复制并关闭  ⌘↩"), action: commit)
+          .help(tr("⌘C 复制选中内容"))
           .primaryAction().disabled(tools.formatting || tools.content.isEmpty)
       }
     }.frame(minWidth: 490, minHeight: 250).padding(InteractionStyle.panelInset)
@@ -340,6 +340,9 @@ final class TextToolPanel: NSPanel {
 
 @MainActor final class Notice {
   private(set) var panel: NSPanel?
+  #if DEBUG
+    private(set) var actionFrame = CGRect.zero
+  #endif
   private var timeout: Task<Void, Never>?
 
   static func frame(near controls: CGRect, selection: CGRect?, visible: CGRect, fallback: CGRect)
@@ -369,16 +372,23 @@ final class TextToolPanel: NSPanel {
             self?.dismiss()
             open()
           } label: {
-            Text(tr("查看与编辑")).fontWeight(.semibold).foregroundStyle(.white)
+            Text(tr("编辑")).fontWeight(.semibold).foregroundStyle(.white)
               .padding(.horizontal, 12).padding(.vertical, 6)
               .background(Color(nsColor: InteractionStyle.primary), in: Capsule())
           }.buttonStyle(.plain)
+            #if DEBUG
+              .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("notice"))
+              } action: { [weak self] in
+                self?.actionFrame = $0
+              }
+            #endif
         }
       }.padding(.leading, 16).padding(.trailing, open == nil ? 16 : 6).padding(
         .vertical, open == nil ? 10 : 6
       ).frame(maxWidth: 420)
         .background(.background.opacity(0.8), in: Capsule())
-        .floatingControls(radius: 20).padding(6))
+        .floatingControls(radius: 20).padding(6).coordinateSpace(name: "notice"))
     guard
       let screen = canvas?.window?.screen ?? NSScreen.screens.first(where: {
         $0.frame.contains(NSEvent.mouseLocation)
@@ -415,6 +425,9 @@ final class TextToolPanel: NSPanel {
     }
   }
   func dismiss() {
+    #if DEBUG
+      actionFrame = .zero
+    #endif
     timeout?.cancel()
     timeout = nil
     panel?.close()

@@ -8,6 +8,7 @@ import Carbon.HIToolbox
   private let back = NSButton()
   private let copyButton = NSButton()
   private let editButton = NSButton()
+  private let hint = NSTextField(labelWithString: "")
   private lazy var surface = ToolbarSurface(controls: controls, radius: 18)
   var area: CGRect = .zero
   var clipArea: CGRect = .zero
@@ -43,6 +44,7 @@ import Carbon.HIToolbox
       button.bezelStyle = .rounded
       controls.addSubview(button)
     }
+    controls.addSubview(hint)
     addSubview(surface)
     setAccessibilityElement(true)
     NotificationCenter.default.addObserver(
@@ -53,6 +55,8 @@ import Carbon.HIToolbox
   required init?(coder: NSCoder) { nil }
 
   @objc private func refreshLanguage() {
+    hint.stringValue = tr("点选或拖选文字")
+    hint.sizeToFit()
     for (button, title, symbol) in [
       (back, tr("返回选区"), "chevron.backward"), (editButton, tr("编辑文字"), "square.and.pencil"),
       (copyButton, tr("复制选中"), "doc.on.doc"),
@@ -67,20 +71,27 @@ import Carbon.HIToolbox
   }
 
   func position(in space: CGRect) {
+    if let selected, !selected.contains(where: visible) {
+      anchor = nil
+      end = nil
+      updateSelection()
+    }
     let buttons = [back, editButton, copyButton]
     let gap: CGFloat = 8
     var width = gap
     for button in buttons {
-      button.imagePosition = .noImage
+      button.imagePosition = button === editButton ? .imageOnly : .noImage
       button.sizeToFit()
       width += button.frame.width + gap
     }
-    for button in buttons where width > space.width {
+    for button in buttons where width > space.width && button.imagePosition != .imageOnly {
       button.imagePosition = .imageOnly
       let compact = min(InteractionStyle.toolbarHeight, button.frame.width)
       width -= button.frame.width - compact
       button.setFrameSize(NSSize(width: compact, height: button.frame.height))
     }
+    width = min(
+      space.width, max(width, back.frame.width + hint.intrinsicContentSize.width + 3 * gap))
     let height = reservedHeight - 12
     surface.frame = CGRect(
       x: space.midX - width / 2, y: space.maxY - height, width: width, height: height)
@@ -89,11 +100,10 @@ import Carbon.HIToolbox
       button.setFrameOrigin(CGPoint(x: x, y: (height - button.frame.height) / 2))
       x += button.frame.width + gap
     }
-    if let selected, !selected.contains(where: visible) {
-      anchor = nil
-      end = nil
-      updateSelection()
-    }
+    hint.frame = CGRect(
+      x: back.frame.maxX + gap, y: (height - hint.frame.height) / 2,
+      width: max(0, width - back.frame.maxX - 2 * gap), height: hint.frame.height)
+    hint.lineBreakMode = .byTruncatingTail
     needsDisplay = true
   }
 
@@ -123,6 +133,9 @@ import Carbon.HIToolbox
   }
 
   private func updateSelection() {
+    hint.isHidden = selected != nil
+    editButton.isHidden = selected == nil
+    copyButton.isHidden = selected == nil
     editButton.isEnabled = selected != nil
     copyButton.isEnabled = selected != nil
     needsDisplay = true

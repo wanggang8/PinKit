@@ -420,7 +420,7 @@ enum HistoryFilter: String, CaseIterable {
   }
 
   @Published var discardRequest: HistoryRow?
-  enum Action {
+  enum Action: Hashable {
     case copy, pin, star, remove, discard, edit, recognize, review, save
 
     var isRead: Bool {

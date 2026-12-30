@@ -157,6 +157,9 @@ extension XCTestCase {
     let model = ScrollOverlay(area: screen.insetBy(dx: 240, dy: 160), screen: screen)
     let auto = AutoScroll(timeout: .seconds(5))
     var events: [ScrollDirection] = []
+    var outputs: [String] = []
+    model.onCopy = { outputs.append("copy") }
+    model.onDone = { outputs.append("edit") }
     auto.post = { events.append($0) }
     model.show(autoScroll: auto)
     defer {
@@ -216,6 +219,11 @@ extension XCTestCase {
     XCTAssertEqual(events, before + [.up])
     XCTAssertNil(model.interruption)
     XCTAssertTrue(model.hasFrame)
+    XCTAssertTrue(outputs.isEmpty)
+    try clickScrollButton("scroll.copy", on: model, in: controls)
+    try await waitUntil { outputs == ["copy"] }
+    try clickScrollButton("scroll.edit", on: model, in: controls)
+    try await waitUntil { outputs == ["copy", "edit"] }
   }
 
   func testRecordingTabMovesFocus() async throws {
@@ -461,6 +469,8 @@ extension PanelInteractionTests {
       let pixels = view.bounds.insetBy(dx: 0.5, dy: 0.5)
       try drag(pixels.origin, CGPoint(x: pixels.maxX, y: pixels.maxY))
       XCTAssertEqual(view.editor.selection?.rect, view.bounds)
+      let markup = try toolbar("标注")
+      try await waitUntil { markup.accessibilityValue() as? Int == 1 }
       let arrow = try toolbar("箭头")
       try await waitUntil { arrow.accessibilityValue() as? Int == 1 }
       try drag(CGPoint(x: 75, y: 65), CGPoint(x: 310, y: 270))
@@ -476,7 +486,9 @@ extension PanelInteractionTests {
       XCTAssertTrue(reference.isVisible)
       XCTAssertEqual(view.editor.selection, selection)
       XCTAssertTrue(view.editor.canUndo)
-      try toolbar("保存 PNG ⌘S")
+      let actions = bar.makeMoreMenu()
+      actions.performActionForItem(
+        at: try XCTUnwrap(actions.items.firstIndex { $0.title == "保存 PNG…" }))
       try await waitUntil {
         FileManager.default.fileExists(atPath: file.path) && session.task == nil
       }

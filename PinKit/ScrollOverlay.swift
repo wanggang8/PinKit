@@ -116,8 +116,8 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func show(autoScroll: AutoScroll = AutoScroll()) {
-    let width = min(608, screen.width)
-    let height: CGFloat = 62
+    let width = min(448, screen.width)
+    let height: CGFloat = 46
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
     let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
     let candidates = [
@@ -237,46 +237,38 @@ private struct ScrollBar: View {
       && [.manual, .paused, .stalled].contains(autoScroll.state)
   }
 
-  private var status: (symbol: String, title: String) {
-    if model.finishing { return ("photo.stack", tr("正在拼接…")) }
+  private var status: String {
+    if model.finishing { return tr("正在拼接…") }
     if let interruption = model.interruption {
       switch interruption as? ScrollTargetError {
-      case .changed: return ("macwindow", tr("窗口已移动或被遮挡，可保留已截内容"))
-      case .switched: return ("macwindow", tr("已切换应用，可保留已截内容"))
-      default: return ("exclamationmark.circle", tr("截图中断，可保留已截内容"))
+      case .changed: return tr("窗口已移动或被遮挡，可保留已截内容")
+      case .switched: return tr("已切换应用，可保留已截内容")
+      default: return tr("截图中断，可保留已截内容")
       }
     }
     switch autoScroll.state {
-    case .running:
-      return direction == .up
-        ? ("arrow.up", tr("正在向上滚动…")) : ("arrow.down", tr("正在向下滚动…"))
-    case .permission: return ("lock", tr("自动滚动暂不可用"))
-    case .covered: return ("hand.draw", tr("请移开工具栏，再点继续"))
-    case .blocked: return ("hand.raised", tr("无法自动滚动，请手动滚动"))
-    case .stalled: return ("pause", autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或复制"))
+    case .running: return direction == .up ? tr("正在向上滚动…") : tr("正在向下滚动…")
+    case .permission:
+      if settingsUnavailable { return tr("请在系统设置中打开「%@」", PrivacyPane.appControl.name) }
+      return tr("可手动滚动，授权后重开拾屏")
+    case .covered: return tr("请移开工具栏，再点继续")
+    case .blocked: return tr("无法自动滚动，请手动滚动")
+    case .stalled: return autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或复制")
+    case .paused where model.progress?.status != .reversed: return tr("已暂停")
     default: break
     }
-    if autoScroll.state == .paused && model.progress?.status != .reversed {
-      return ("pause", tr("已暂停"))
-    }
-    switch model.progress?.status {
-    case nil: return ("viewfinder", tr("正在准备滚动截图…"))
-    case .ready: return ("viewfinder", tr("框内可手动滚动"))
-    case .down: return ("arrow.down", tr("继续向下滚动"))
-    case .up: return ("arrow.up", tr("继续向上滚动"))
-    case .tooFast: return ("square.stack", tr("未接上，请往回滚一点"))
-    case .reversed: return ("pause", tr("画面回退，已暂停拼接"))
-    case .limit: return ("checkmark", tr("已达上限，可保留已截内容"))
+    guard let progress = model.progress else { return tr("正在准备滚动截图…") }
+    switch progress.status {
+    case .ready: return tr("在框内滚动")
+    case .up, .down: return tr("已截 %d px", progress.height)
+    case .tooFast: return tr("未接上，请往回滚一点")
+    case .reversed: return tr("画面回退，已暂停拼接")
+    case .limit: return tr("已达上限，可保留已截内容")
     }
   }
 
   private var detail: String {
-    if autoScroll.state == .permission, model.interruption == nil {
-      if settingsUnavailable { return tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.appControl.name) }
-      return tr("可手动滚动，授权后重开拾屏")
-    }
-    if autoScroll.state == .stalled && autoScroll.direction == nil { return tr("可换方向或手动滚动") }
-    guard let p = model.progress else { return "" }
+    guard let p = model.progress else { return status }
     let size = "\(p.width) × \(p.height) px"
     let added = p.height - model.initialHeight
     return added > 0 ? "\(size) · +\(added) px" : size
@@ -325,44 +317,24 @@ private struct ScrollBar: View {
       if let join = Binding($model.join) {
         ScrollJoinControls(join: join, cancel: { model.join = nil }, apply: model.onApply)
       } else {
-        let info = status
-        HStack(spacing: 8) {
-          if !choosing {
-            Image(systemName: info.symbol)
-              .font(.system(size: 16, weight: .medium))
-              .foregroundStyle(autoScroll.state == .running ? Color.accentColor : .primary)
-              .frame(width: 20)
-              .accessibilityHidden(true)
-          }
-          VStack(alignment: .leading, spacing: 3) {
-            Text(info.title).font(.body.weight(.medium)).lineLimit(2)
-            let subtitle = detail
-            if !subtitle.isEmpty {
-              Text(verbatim: subtitle).font(.system(size: 12)).monospacedDigit()
-                .foregroundStyle(Color.supportingText).lineLimit(2)
-            }
-          }
-        }
-        .accessibilityElement(children: .combine)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Text(status).font(.callout.weight(.medium)).monospacedDigit()
+          .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+          .help(detail).accessibilityHint(detail)
         if choosing {
-          HStack(spacing: 8) {
-            Button {
-              autoScroll.toggle(.up)
-            } label: {
-              Label(tr("自动向上"), systemImage: "arrow.up").fixedSize().frame(minWidth: 70)
+          HStack(spacing: 4) {
+            Text(tr("自动")).font(.callout).foregroundStyle(Color.supportingText)
+            ForEach([ScrollDirection.up, .down], id: \.self) { choice in
+              let up = choice == .up
+              let label = up ? tr("自动向上滚动") : tr("自动向下滚动")
+              Button {
+                autoScroll.toggle(choice)
+              } label: {
+                Image(systemName: up ? "arrow.up" : "arrow.down").frame(width: 16)
+              }
+              .scrollButton(up ? "scroll.up" : "scroll.down", in: model)
+              .accessibilityLabel(label).help(label)
             }
-            .scrollButton("scroll.up", in: model)
-            .help(tr("从下往上截取聊天记录"))
-            Button {
-              autoScroll.toggle(.down)
-            } label: {
-              Label(tr("自动向下"), systemImage: "arrow.down").fixedSize().frame(minWidth: 70)
-            }
-            .scrollButton("scroll.down", in: model)
-            .help(tr("自动向下滚动"))
-          }
-          .fixedSize()
+          }.fixedSize()
         } else if !model.finishing && model.interruption == nil
           && (canAdjust || autoScroll.state.canToggle)
         {
@@ -376,11 +348,17 @@ private struct ScrollBar: View {
           .accessibilityLabel(actionLabel)
         }
         Divider().frame(height: 20)
-        Button(tr("取消"), action: model.onCancel).help(tr("取消截图"))
-        Button(tr("编辑长图"), action: model.onDone)
+        Button(action: model.onCancel) {
+          Image(systemName: "xmark").frame(width: 24, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(tr("取消截图")).accessibilityLabel(tr("取消截图"))
+        Button(action: model.onDone) {
+          Image(systemName: "pencil.tip").frame(width: 24, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(tr("编辑长图")).accessibilityLabel(tr("编辑长图"))
+          .scrollButton("scroll.edit", in: model)
           .disabled(!model.hasFrame || model.finishing)
         Button(tr("复制长图"), action: model.onCopy)
-          .primaryAction().disabled(!model.hasFrame || model.finishing)
+          .primaryAction().fixedSize().scrollButton("scroll.copy", in: model).disabled(
+            !model.hasFrame || model.finishing)
       }
     }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
       .coordinateSpace(name: "scrollBar")

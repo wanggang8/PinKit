@@ -105,6 +105,7 @@ final class GlassRenderingTests: XCTestCase {
     view.mouseDown(with: try event(.leftMouseDown, x: 55, y: 55))
     view.mouseUp(with: try event(.leftMouseUp, x: 757, y: 365))
     let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    try await attach(panel, "Capture-Compact")
     bar.send(.tool(.arrow))
     view.mouseDown(with: try event(.leftMouseDown, x: 180, y: 110))
     view.mouseUp(with: try event(.leftMouseUp, x: 543, y: 248))
@@ -248,6 +249,12 @@ final class GlassRenderingTests: XCTestCase {
     let error = try await attach(editor, "JSON-Error")
     try checkEditorHint(error, tools.errorFrame, name: "JSON-Error")
     editor.orderOut(nil)
+    tools.editingJSON = false
+    tools.receiveOCR("杭州东  08:16\n上海虹桥  09:08", canRecord: false)
+    let review = TextToolPanel(tools: tools, origin: .selection)
+    defer { review.close() }
+    try await attach(review, "OCR-Review")
+    review.orderOut(nil)
     let notice = Notice()
     defer { notice.dismiss() }
     notice.show("文字已复制", open: {})
@@ -460,16 +467,16 @@ extension GlassRenderingTests {
     controls.appearance = NSAppearance(named: .aqua)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .down))
     try await attach(controls, "Scroll-Light")
-    XCTAssertEqual(controls.frame.height, 62)
+    XCTAssertEqual(controls.frame.height, 46)
     XCTAssertTrue(screen.contains(controls.frame))
     controls.appearance = NSAppearance(named: .darkAqua)
     LanguageSettings.shared.apply(.english)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .tooFast))
     try await attach(controls, "Scroll-Dark")
-    XCTAssertEqual(controls.frame.height, 62)
+    XCTAssertEqual(controls.frame.height, 46)
     model.update(.init(width: 400, height: 2400, preview: frame.image, status: .limit))
     try await attach(controls, "Scroll-Limit")
-    XCTAssertEqual(controls.frame.height, 62)
+    XCTAssertEqual(controls.frame.height, 46)
     for code in [kVK_Return, kVK_Escape] {
       let key = try XCTUnwrap(
         NSEvent.keyEvent(

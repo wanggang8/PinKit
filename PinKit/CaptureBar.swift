@@ -173,7 +173,7 @@ final class CaptureBar: NSView {
       self?.toggleMarkup()
     }
     place(markupButton)
-    for tool in Tool.allCases where !Tool.additional.contains(tool) && tool != .arrow {
+    for tool in Tool.allCases where !Tool.additional.contains(tool) {
       tools[tool] = add(tool.symbol, tool.rawValue, .tool(tool))
     }
     swatch = ToolButton("circle.fill", title: "标注颜色") { [weak self] in self?.chooseInk() }
@@ -182,15 +182,11 @@ final class CaptureBar: NSView {
     redoButton = add("arrow.uturn.forward", "重做 ⇧⌘Z", .redo)
     markup = Array(actions.dropFirst())
     actions = [markupButton]
-    tools[.arrow] = add(Tool.arrow.symbol, Tool.arrow.rawValue, .tool(.arrow))
     scrollButton = add("arrow.up.and.down.square", "滚动截图", .scroll)
     add("pin", "贴出选区 P", .pin)
-    add("square.and.arrow.down", "保存 PNG ⌘S", .save)
     moreButton = ToolButton("ellipsis", title: "更多操作") { [weak self] in self?.showMore() }
     place(moreButton)
     add("xmark", "取消截图", .cancel)
-    add("text.cursor", "在图上选字", .selectOCR)
-    add("square.and.pencil", "编辑文字 ⇧O", .editOCR, caption: "编辑文字")
     add("text.viewfinder", "复制文字 O", .ocr, caption: "复制文字")
     add("doc.on.doc", "复制图片 ⌘C", .copy, primary: true, caption: "复制图片")
     refreshLanguage()
@@ -307,6 +303,11 @@ final class CaptureBar: NSView {
   }
 
   private func showMore() {
+    makeMoreMenu().popUp(
+      positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.minY), in: self)
+  }
+
+  func makeMoreMenu() -> NSMenu {
     let menu = moreMenu() ?? NSMenu()
     if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
     for tool in Tool.additional.reversed() {
@@ -321,8 +322,23 @@ final class CaptureBar: NSView {
       let item = menu.insertItem(withTitle: tr("编辑标注"), action: nil, keyEquivalent: "", at: 0)
       item.submenu = editMenu(for: selectedTool)
     }
-    menu.popUp(
-      positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.minY), in: self)
+    menu.insertItem(.separator(), at: 0)
+    for (title, symbol, command) in [
+      (tr("保存 PNG…"), "square.and.arrow.down", Command.save),
+      (tr("在图上选字"), "text.cursor", .selectOCR),
+      (tr("编辑文字…"), "square.and.pencil", .editOCR),
+    ] {
+      let item = menu.insertItem(
+        withTitle: title, action: #selector(runCommand(_:)), keyEquivalent: "", at: 0)
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.target = self
+      item.representedObject = command
+    }
+    return menu
+  }
+
+  @objc private func runCommand(_ item: NSMenuItem) {
+    if let command = item.representedObject as? Command { send(command) }
   }
 
   @objc private func changeTool(_ sender: NSMenuItem) {

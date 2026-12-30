@@ -60,6 +60,40 @@ import XCTest
     }
   }
 
+  func testCopiedTextCanReopenFromNoticeWithoutAnotherWrite() async throws {
+    try await withApp { app, _, board in
+      let session = try XCTUnwrap(app.session)
+      session.recognizeClip = { _ in "G7302" }
+      session.recognizeImage(try sampleClip())
+      await session.recognition?.value
+      XCTAssertEqual(board.text, "G7302")
+      XCTAssertEqual(board.writes, 1)
+      let notice = session.notice
+      let panel = try XCTUnwrap(notice.panel)
+      try await waitUntil { !notice.actionFrame.isEmpty }
+      let frame = notice.actionFrame
+      let bounds = try XCTUnwrap(panel.contentView).bounds
+      XCTAssertTrue(bounds.contains(frame))
+      XCTAssertFalse(NSApp.windows.contains { $0 is TextToolPanel && $0.isVisible })
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: frame.midX, y: bounds.height - frame.midY),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: 1))
+        NSApp.postEvent(event, atStart: false)
+      }
+      try await waitUntil {
+        NSApp.keyWindow is TextToolPanel && NSApp.keyWindow?.firstResponder is NSTextView
+      }
+      let editor = try XCTUnwrap(NSApp.keyWindow as? TextToolPanel)
+      XCTAssertEqual((editor.firstResponder as? NSTextView)?.string, "G7302")
+      editor.close()
+      XCTAssertEqual(board.writes, 1)
+    }
+  }
+
   func testAppAppearanceRoundTripPreservesHistoryAndDraftFocus() async throws {
     try await withApp { app, prefs, board in
       let old = NSApp.appearance

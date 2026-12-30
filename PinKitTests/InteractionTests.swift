@@ -5,6 +5,31 @@ import XCTest
 @testable import PinKit
 
 @MainActor final class InteractionTests: XCTestCase {
+  func testMoreMenuKeepsReviewSelectionAndSaveReachable() throws {
+    let language = LanguageSettings.shared
+    let previous = language.selection
+    defer { language.apply(previous) }
+    let bar = CaptureBar()
+    var commands: [String] = []
+    bar.send = { command in
+      switch command {
+      case .editOCR: commands.append("edit")
+      case .selectOCR: commands.append("select")
+      case .save: commands.append("save")
+      default: XCTFail("Unexpected action")
+      }
+    }
+    for locale in [AppLanguage.chinese, .english] {
+      language.apply(locale)
+      commands.removeAll()
+      let menu = bar.makeMoreMenu()
+      for title in [tr("编辑文字…"), tr("在图上选字"), tr("保存 PNG…")] {
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }))
+      }
+      XCTAssertEqual(commands, ["edit", "select", "save"])
+    }
+  }
+
   func testReviewDoesNotWriteUntilExplicitCopyAndProtectsPrivateText() async throws {
     let board = TestBoard()
     board.external("original")
@@ -172,6 +197,8 @@ extension InteractionTests {
         let bar = try XCTUnwrap(picker.subviews.compactMap { $0 as? ToolbarSurface }.first)
         let buttons = bar.controls.subviews.compactMap { $0 as? NSButton }
         XCTAssertEqual(buttons.map(\.title), [tr("返回选区"), tr("编辑文字"), tr("复制选中")])
+        XCTAssertEqual(buttons[1].imagePosition, .imageOnly)
+        XCTAssertEqual(buttons[2].isHidden, picker.selectedText.isEmpty)
         XCTAssertTrue(view.bounds.contains(bar.frame), "\(width) \(locale) \(bar.frame)")
         for b in buttons {
           XCTAssertEqual(b.accessibilityLabel(), b.title)
@@ -188,6 +215,7 @@ extension InteractionTests {
               timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
               clickCount: 1, pressure: 1)))
         XCTAssertEqual(picker.selectedText, "last")
+        XCTAssertTrue(buttons.allSatisfy { !$0.isHidden && $0.isEnabled })
       }
       XCTAssertTrue(picker.performKeyEquivalent(with: try key(kVK_ANSI_C, modifiers: .command)))
       XCTAssertTrue(view.selectingText)

@@ -343,8 +343,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     window.model.onEditImage = { [weak self] clip in self?.session.editImage(clip, returnTo: origin)
     }
     window.model.onTextCopied = { [weak self] text, allowed in
-      self?.session.receivedText(text, canRecord: allowed)
-      self?.session.notice.show(tr("文字已复制"))
+      guard let self else { return }
+      session.receivedText(text, canRecord: allowed)
+      session.notice.show(tr("文字已复制"), open: session.editResult)
     }
     window.model.onDelivered = { [weak self] in self?.finishAuxiliary(returnTo: origin) }
     window.model.imageText = { [weak self] clip in

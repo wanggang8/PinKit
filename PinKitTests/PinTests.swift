@@ -183,6 +183,14 @@ extension PinTests {
     XCTAssertEqual(second.zoom, 1)
     XCTAssertEqual(second.imageOpacity, 1)
     let menu = try XCTUnwrap(picture.menu)
+    XCTAssertEqual(
+      try XCTUnwrap(pin.controlSurface.controls as? NSStackView).arrangedSubviews.compactMap(
+        \.toolTip),
+      ["复制文字", "复制图片 ⌘C", "锁定并穿透", "关闭贴图"])
+    pin.adjustOpacity(-2)
+    XCTAssertEqual(pin.imageOpacity, 0.25)
+    pin.adjustOpacity(2)
+    XCTAssertEqual(pin.imageOpacity, 1)
     XCTAssertNotNil(menu.item(withTitle: "保存 PNG…")?.action)
     let copy = try XCTUnwrap(
       NSEvent.keyEvent(

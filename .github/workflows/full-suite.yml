@@ -33,7 +33,7 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           fi
           scripts/test.sh "$SUITE"
-      - name: Export synthetic History and JSON windows
+      - name: Export synthetic interaction windows
         if: always()
         run: |
           result=$(find build/Tests/Logs/Test -maxdepth 1 -name '*.xcresult' | head -1)
@@ -48,7 +48,8 @@ jobs:
               for item in case["attachments"]:
                   name = item["suggestedHumanReadableName"].split("_")[0]
                   if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy", "Settings-Light", "Settings-Dark", "ClipboardOptions",
-                              "JSON-Light", "JSON-Dark", "JSON-Error"}:
+                              "JSON-Light", "JSON-Dark", "JSON-Error", "EnglishJSON", "OCR-Review", "Result-Notice",
+                              "Capture-Compact", "Capture-Light", "EnglishCapture", "Pin-Normal", "Pin-Transparent"}:
                       image = source / item["exportedFileName"]
                       image.rename(target / (name + ".png"))
           PY

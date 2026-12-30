@@ -138,6 +138,11 @@ struct HistoryView: View {
   @ObservedObject var model: HistoryModel
   @ObservedObject var history: HistoryService
   @FocusState private var search: Bool
+  private struct RowFocus: Hashable {
+    let id: String
+    let action: HistoryModel.Action?
+  }
+  @FocusState private var focusedRow: RowFocus?
   @State private var hoveredID: String?
 
   var body: some View {
@@ -352,6 +357,7 @@ struct HistoryView: View {
           Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, minHeight: 51, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(row.unavailable)
+        .focused($focusedRow, equals: RowFocus(id: row.id, action: .copy))
         .accessibilityAddTraits(model.selected == row.id ? .isSelected : [])
         .accessibilityHint(hint)
         .help(hint)
@@ -363,10 +369,12 @@ struct HistoryView: View {
           .foregroundStyle(model.selected == row.id ? Color.accentColor : Color.primary)
           .frame(width: 24, height: 30).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("仅预览，不复制")).accessibilityLabel(tr("预览 %@", row.title))
+        .focused($focusedRow, equals: RowFocus(id: row.id, action: nil))
       if row.kind.isImage && !row.unavailable { icon("pin", tr("直接贴图"), .pin, row) }
       icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
       icon("trash", tr("移除"), .remove, row)
     }.padding(.horizontal, 7)
+      .contentShape(Rectangle())
       .onHover { inside in
         if inside { hoveredID = row.id } else if hoveredID == row.id { hoveredID = nil }
       }
@@ -377,19 +385,21 @@ struct HistoryView: View {
         in: RoundedRectangle(cornerRadius: 8)
       )
       .contextMenu {
-        if row.unavailable {
-          Button(tr("移除")) { model.submit(.remove, on: row) }
-        } else if row.kind.isImage {
+        if !row.unavailable && row.kind.isImage {
+          Button(tr("直接贴图")) { model.submit(.pin, on: row) }
           Button(tr("重新标注")) { model.submit(.edit, on: row) }
           Button(tr("复制文字")) { model.submit(.recognize, on: row) }
           Button(tr("编辑文字…")) { model.submit(.review, on: row) }
           Button(tr("保存 PNG…")) { model.submit(.save, on: row) }
-        } else {
+        } else if !row.unavailable {
           Button(tr("复制")) { model.submit(.copy, on: row, copyOnly: true) }
           if row.kind == .text {
             Button(tr("编辑副本")) { model.submit(.review, on: row) }
           }
         }
+        if !row.unavailable { Divider() }
+        Button(row.star ? tr("取消收藏") : tr("添加收藏")) { model.submit(.star, on: row) }
+        Button(tr("移除")) { model.submit(.remove, on: row) }
       }
       .background {
         GeometryReader { proxy in
@@ -401,12 +411,18 @@ struct HistoryView: View {
   private func icon(
     _ name: String, _ help: String, _ action: HistoryModel.Action, _ row: HistoryRow
   ) -> some View {
-    Button {
+    let visible =
+      model.selected == row.id || hoveredID == row.id || focusedRow?.id == row.id
+      || (action == .star && row.star)
+    return Button {
       model.submit(action, on: row)
       search = true
     } label: {
-      Image(systemName: name).frame(width: 24, height: 30).contentShape(Rectangle())
+      Image(systemName: name).opacity(visible ? 1 : 0)
+        .frame(width: 24, height: 30).contentShape(Rectangle())
     }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+      .focused($focusedRow, equals: RowFocus(id: row.id, action: action))
+      .allowsHitTesting(visible)
   }
 }
 
