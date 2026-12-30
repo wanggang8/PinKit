@@ -364,10 +364,11 @@ extension InteractionTests {
     let model = panel.model
     await model.load()
     panel.contentView?.layoutSubtreeIfNeeded()
-    try await waitUntil { model.rowFrames.count == 3 }
     let first = try XCTUnwrap(model.results.first)
+    let button = HistoryRowControl(id: first.id, action: .copy)
+    try await waitUntil { model.rowFrames[button] != nil }
     model.preview(first.id)
-    let start = try XCTUnwrap(model.rowFrames[first.id])
+    let start = try XCTUnwrap(model.rowFrames[button])
     for endX in [459.0, 540.0] {
       for step in 0...26 {
         let ratio = CGFloat(step) / 26

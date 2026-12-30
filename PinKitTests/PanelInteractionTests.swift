@@ -326,8 +326,10 @@ extension PanelInteractionTests {
           defer { window.close() }
           window.makeKeyAndOrderFront(nil)
           try await waitUntil { window.isKeyWindow }
-        case .copy: try click(panel, at: CGPoint(x: 115, y: panel.frame.height - 147))
-        case .pin: try click(panel, at: CGPoint(x: 261, y: panel.frame.height - 147))
+        case .copy, .pin:
+          let id = try XCTUnwrap(model.results.first?.id)
+          try await clickHistoryControl(
+            .init(id: id, action: exit == .pin ? .pin : .copy), in: panel)
         }
         try await waitUntil { closes == 1 }
         XCTAssertFalse(panel.isVisible, "\(exit)")
@@ -505,6 +507,16 @@ extension PanelInteractionTests {
 }
 
 extension PanelInteractionTests {
+  private func clickHistoryControl(
+    _ control: HistoryRowControl, in panel: HistoryWindow, flags: NSEvent.ModifierFlags = []
+  ) async throws {
+    try await waitUntil { panel.isKeyWindow && panel.model.rowFrames[control]?.isEmpty == false }
+    let frame = try XCTUnwrap(panel.model.rowFrames[control])
+    let bounds = try XCTUnwrap(panel.contentView).bounds
+    XCTAssertTrue(bounds.contains(frame))
+    try click(panel, at: CGPoint(x: frame.midX, y: bounds.height - frame.midY), flags: flags)
+  }
+
   func testMouseTravelDoesNotDisplacePreviewOrArrowTarget() async throws {
     try await withPreferences { prefs, board in
       let store = prefs.history.store
@@ -522,8 +534,10 @@ extension PanelInteractionTests {
       NSApp.activate(ignoringOtherApps: true)
       panel.makeKeyAndOrderFront(nil)
       try await waitUntil { panel.isKeyWindow && !panel.model.loading }
-      try await waitUntil { panel.model.rowFrames.count == 3 }
-      let point = CGPoint(x: 110, y: panel.frame.height - 146)
+      let preview = HistoryRowControl(id: first.id, action: nil)
+      try await waitUntil { panel.model.rowFrames[preview] != nil }
+      let frame = try XCTUnwrap(panel.model.rowFrames[preview])
+      let point = CGPoint(x: 110, y: panel.frame.height - frame.midY)
       panel.sendEvent(
         try XCTUnwrap(
           NSEvent.mouseEvent(
@@ -533,8 +547,7 @@ extension PanelInteractionTests {
             pressure: 0)))
       XCTAssertEqual(panel.model.selected, rows.last?.id)
       XCTAssertEqual(board.writes, 0)
-      let firstRow = try XCTUnwrap(panel.model.rowFrames[first.id])
-      try click(panel, at: CGPoint(x: firstRow.maxX - 19, y: panel.frame.height - firstRow.midY))
+      try await clickHistoryControl(preview, in: panel)
       try await waitUntil { panel.model.selected == first.id }
       XCTAssertEqual(board.writes, 0)
       try key(kVK_DownArrow, "\u{F701}", in: panel)
@@ -618,10 +631,8 @@ extension PanelInteractionTests {
             try await attach(panel, choice == .click ? "SmartPaste-Click" : "SmartPaste-Option")
           }
           let id = try XCTUnwrap(panel.model.selected)
-          try await waitUntil { panel.model.rowFrames[id]?.isEmpty == false && panel.isKeyWindow }
-          let row = try XCTUnwrap(panel.model.rowFrames[id])
-          try click(
-            panel, at: CGPoint(x: row.midX, y: panel.frame.height - row.midY),
+          try await clickHistoryControl(
+            .init(id: id, action: .copy), in: panel,
             flags: choice == .click ? [] : .option)
         case .enter, .optionEnter:
           try key(kVK_Return, "\r", in: panel, flags: choice == .enter ? [] : .option)

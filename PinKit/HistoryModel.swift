@@ -104,7 +104,9 @@ enum HistoryFilter: String, CaseIterable {
   private let thumbnails = NSCache<NSString, CGImage>()
   private var languageChange: AnyCancellable?
 
-  var rowFrames: [String: CGRect] = [:]
+  #if DEBUG
+    var rowFrames: [HistoryRowControl: CGRect] = [:]
+  #endif
   private func select(_ id: String) {
     if searchTask != nil { chosenDuringSearch = id }
     selected = id

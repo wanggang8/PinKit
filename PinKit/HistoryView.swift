@@ -126,10 +126,37 @@ private struct HistoryFilterPicker: View {
   }
 }
 
-private struct RowFrames: PreferenceKey {
-  static let defaultValue: [String: CGRect] = [:]
-  static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+struct HistoryRowControl: Hashable {
+  let id: String
+  let action: HistoryModel.Action?
+}
+
+#if DEBUG
+  private struct RowFrames: PreferenceKey {
+    static let defaultValue: [HistoryRowControl: CGRect] = [:]
+    static func reduce(
+      value: inout [HistoryRowControl: CGRect], nextValue: () -> [HistoryRowControl: CGRect]
+    ) {
+      value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+  }
+#endif
+
+extension View {
+  fileprivate func historyControl(
+    _ focus: FocusState<HistoryRowControl?>.Binding, _ control: HistoryRowControl
+  ) -> some View {
+    let button = focused(focus, equals: control)
+    #if DEBUG
+      return button.background {
+        GeometryReader { proxy in
+          Color.clear.preference(
+            key: RowFrames.self, value: [control: proxy.frame(in: .named("historyPanel"))])
+        }
+      }
+    #else
+      return button
+    #endif
   }
 }
 
@@ -138,11 +165,7 @@ struct HistoryView: View {
   @ObservedObject var model: HistoryModel
   @ObservedObject var history: HistoryService
   @FocusState private var search: Bool
-  private struct RowFocus: Hashable {
-    let id: String
-    let action: HistoryModel.Action?
-  }
-  @FocusState private var focusedRow: RowFocus?
+  @FocusState private var focusedRow: HistoryRowControl?
   @State private var hoveredID: String?
 
   var body: some View {
@@ -222,7 +245,9 @@ struct HistoryView: View {
               if let value { scroll.scrollTo(value) }
             }
           }.frame(width: 322)
-            .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
+            #if DEBUG
+              .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
+            #endif
           Divider()
           if let row = model.current {
             VStack(spacing: 8) {
@@ -357,7 +382,7 @@ struct HistoryView: View {
           Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, minHeight: 51, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(row.unavailable)
-        .focused($focusedRow, equals: RowFocus(id: row.id, action: .copy))
+        .historyControl($focusedRow, .init(id: row.id, action: .copy))
         .accessibilityAddTraits(model.selected == row.id ? .isSelected : [])
         .accessibilityHint(hint)
         .help(hint)
@@ -372,7 +397,7 @@ struct HistoryView: View {
           .foregroundStyle(model.selected == row.id ? Color.accentColor : Color.primary)
           .frame(width: 24, height: 30).contentShape(Rectangle())
       }.buttonStyle(.plain).help(tr("仅预览，不复制")).accessibilityLabel(tr("预览 %@", row.title))
-        .focused($focusedRow, equals: RowFocus(id: row.id, action: nil))
+        .historyControl($focusedRow, .init(id: row.id, action: nil))
     }.padding(.horizontal, 7)
       .contentShape(Rectangle())
       .onHover { inside in
@@ -401,12 +426,6 @@ struct HistoryView: View {
         Button(row.star ? tr("取消收藏") : tr("添加收藏")) { model.submit(.star, on: row) }
         Button(tr("移除")) { model.submit(.remove, on: row) }
       }
-      .background {
-        GeometryReader { proxy in
-          Color.clear.preference(
-            key: RowFrames.self, value: [row.id: proxy.frame(in: .named("historyPanel"))])
-        }
-      }
   }
   private func icon(
     _ name: String, _ help: String, _ action: HistoryModel.Action, _ row: HistoryRow
@@ -421,7 +440,7 @@ struct HistoryView: View {
       Image(systemName: name).opacity(visible ? 1 : 0)
         .frame(width: 24, height: 30).contentShape(Rectangle())
     }.buttonStyle(.plain).help(help).accessibilityLabel(help)
-      .focused($focusedRow, equals: RowFocus(id: row.id, action: action))
+      .historyControl($focusedRow, .init(id: row.id, action: action))
       .allowsHitTesting(visible)
   }
 }
