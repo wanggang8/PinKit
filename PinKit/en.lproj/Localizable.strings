@@ -197,7 +197,6 @@
 "正在向上滚动…" = "Scrolling up…";
 "页面没有滚动" = "No movement";
 "可换方向或手动滚动" = "Try the other way";
-"新增 %d px" = "+%d px";
 "暂停" = "Pause";
 "暂停自动滚动" = "Pause auto scroll";
 "继续" = "Resume";
@@ -208,7 +207,7 @@
 "自动向下滚动" = "Scroll down automatically";
 "没有新内容，可继续或完成" = "No new content. Resume or click Done.";
 "自动滚动暂不可用" = "Scroll manually for now";
-"已授权请重开拾屏，也可手动滚动" = "Already allowed? Reopen PinKit.";
+"可手动滚动，授权后重开拾屏" = "Already allowed? Reopen PinKit.";
 "授权设置…" = "Settings…";
 "无法自动滚动，请手动滚动" = "Auto scroll unavailable. Scroll manually.";
 "框内可手动滚动" = "Scroll manually";

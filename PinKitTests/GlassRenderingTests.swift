@@ -224,19 +224,29 @@ final class GlassRenderingTests: XCTestCase {
     tools.json = "{\n  \"mode\": \"local\"\n}"
     let editor = TextToolPanel(tools: tools)
     defer { editor.close() }
+    @MainActor func checkEditorHint(_ image: CGImage, _ frame: CGRect, name: String) throws {
+      let content = editor.contentLayoutRect
+      guard !frame.isEmpty, CGRect(origin: .zero, size: content.size).contains(frame) else {
+        return XCTFail("\(name) outside editor: \(frame)")
+      }
+      let area = frame.offsetBy(dx: content.minX, dy: CGFloat(image.height) - content.maxY).integral
+      try checkHint(
+        image, x: Int(area.minX)...Int(area.maxX - 1), y: Int(area.minY)...Int(area.maxY - 1),
+        name: name)
+    }
     editor.appearance = NSAppearance(named: .aqua)
     let editorImage = try await attach(editor, "JSON-Light")
-    try checkHint(editorImage, x: 12...123, y: 354...375, name: "JSON-Light")
+    try checkEditorHint(editorImage, tools.hintFrame, name: "JSON-Light")
     editor.appearance = NSAppearance(named: .darkAqua)
     let darkEditor = try await attach(editor, "JSON-Dark")
-    try checkHint(darkEditor, x: 12...123, y: 354...375, name: "JSON-Dark")
+    try checkEditorHint(darkEditor, tools.hintFrame, name: "JSON-Dark")
     XCTAssertTrue(tools.json.contains("local"))
     tools.content = "{bad"
     let applied1 = await tools.apply(format: true, copy: true)
     XCTAssertFalse(applied1)
     editor.setContentSize(NSSize(width: 522, height: 282))
     let error = try await attach(editor, "JSON-Error")
-    try checkHint(error, x: 16...250, y: 244...263, name: "JSON-Error")
+    try checkEditorHint(error, tools.errorFrame, name: "JSON-Error")
     editor.orderOut(nil)
     let notice = Notice()
     defer { notice.dismiss() }

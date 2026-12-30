@@ -104,6 +104,10 @@ enum ColorSampler {
   }
   @Published var failure: Error?
   var message: String? { failure?.localizedDescription }
+  #if DEBUG
+    fileprivate(set) var hintFrame = CGRect.zero
+    fileprivate(set) var errorFrame = CGRect.zero
+  #endif
   let clipboard: Clipboard
   init(_ clipboard: Clipboard) { self.clipboard = clipboard }
   var content: String {
@@ -225,7 +229,16 @@ struct TextToolView: View {
             )
             .allowsHitTesting(false)
         }
-      if let message = tools.message { Text(message).foregroundStyle(Color.issueText) }
+      if let message = tools.message {
+        Text(message).foregroundStyle(Color.issueText)
+          #if DEBUG
+            .onGeometryChange(for: CGRect.self) {
+              $0.frame(in: .global)
+            } action: {
+              tools.errorFrame = $0
+            }
+          #endif
+      }
       HStack(spacing: 8) {
         if tools.formatting {
           ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
@@ -241,6 +254,13 @@ struct TextToolView: View {
         Spacer()
         Text(origin == .history ? tr("不修改原记录") : tr("草稿仅保留到退出"))
           .font(.callout).foregroundStyle(Color.supportingText).lineLimit(2)
+          #if DEBUG
+            .onGeometryChange(for: CGRect.self) {
+              $0.frame(in: .global)
+            } action: {
+              tools.hintFrame = $0
+            }
+          #endif
       }
       Divider()
       HStack {

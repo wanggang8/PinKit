@@ -33,7 +33,7 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           fi
           scripts/test.sh "$SUITE"
-      - name: Export synthetic History windows
+      - name: Export synthetic History and JSON windows
         if: always()
         run: |
           result=$(find build/Tests/Logs/Test -maxdepth 1 -name '*.xcresult' | head -1)
@@ -47,7 +47,8 @@ jobs:
           for case in json.loads((source / "manifest.json").read_text()):
               for item in case["attachments"]:
                   name = item["suggestedHumanReadableName"].split("_")[0]
-                  if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy", "Settings-Light", "Settings-Dark", "ClipboardOptions"}:
+                  if name in {"Library-ZH", "Library-EN", "Privacy-Light", "Privacy-Restricted", "EnglishPrivacy", "Settings-Light", "Settings-Dark", "ClipboardOptions",
+                              "JSON-Light", "JSON-Dark", "JSON-Error"}:
                       image = source / item["exportedFileName"]
                       image.rename(target / (name + ".png"))
           PY

@@ -273,13 +273,13 @@ private struct ScrollBar: View {
   private var detail: String {
     if autoScroll.state == .permission, model.interruption == nil {
       if settingsUnavailable { return tr("请在系统设置的隐私与安全中打开「%@」。", PrivacyPane.appControl.name) }
-      return tr("已授权请重开拾屏，也可手动滚动")
+      return tr("可手动滚动，授权后重开拾屏")
     }
     if autoScroll.state == .stalled && autoScroll.direction == nil { return tr("可换方向或手动滚动") }
     guard let p = model.progress else { return "" }
     let size = "\(p.width) × \(p.height) px"
     let added = p.height - model.initialHeight
-    return added > 0 ? size + "   ·   " + tr("新增 %d px", added) : size
+    return added > 0 ? "\(size) · +\(added) px" : size
   }
 
   private var action: (symbol: String, title: String) {

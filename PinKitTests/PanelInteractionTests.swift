@@ -445,24 +445,26 @@ extension PanelInteractionTests {
               modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
               windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
               pressure: 1))
-          NSApp.postEvent(event, atStart: false)
+          panel.sendEvent(event)
         }
       }
-      @MainActor func toolbar(_ label: String) throws {
+      @MainActor @discardableResult func toolbar(_ label: String) throws -> NSView {
         view.layoutSubtreeIfNeeded()
         let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == label })
-        XCTAssertFalse(view.toolbar.isHidden)
+        XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, label)
         try click(
           panel, at: button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+        return button
       }
       try await waitUntil { panel.isKeyWindow && panel.firstResponder === view }
       // Drag between pixel centers. The flipped view's top edge maps to the window's maxY.
       let pixels = view.bounds.insetBy(dx: 0.5, dy: 0.5)
       try drag(pixels.origin, CGPoint(x: pixels.maxX, y: pixels.maxY))
-      try await waitUntil { view.editor.selection?.rect == view.bounds }
-      try toolbar("箭头")
+      XCTAssertEqual(view.editor.selection?.rect, view.bounds)
+      let arrow = try toolbar("箭头")
+      try await waitUntil { arrow.accessibilityValue() as? Int == 1 }
       try drag(CGPoint(x: 75, y: 65), CGPoint(x: 310, y: 270))
-      try await waitUntil { view.editor.selection?.marks.count == 1 }
+      XCTAssertEqual(view.editor.selection?.marks.count, 1)
       let selection = try XCTUnwrap(view.editor.selection)
       XCTAssertEqual(selection.marks.first?.tool, .arrow)
       XCTAssertEqual(selection.rect, view.bounds)
