@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import SwiftUI
 
 enum UtilityError: LocalizedError {
@@ -119,6 +120,19 @@ enum ColorSampler {
     self.job = nil
   }
 
+  func copyCurrent() -> Bool {
+    guard !formatting else { return false }
+    do {
+      guard !content.isEmpty else { throw UtilityError.empty }
+      try copyText(content)
+      failure = nil
+      return true
+    } catch {
+      failure = error
+      return false
+    }
+  }
+
   func copyText(_ text: String) throws {
     var clip = Clip.text(text)
     clip.canRecord = canRecord
@@ -126,29 +140,29 @@ enum ColorSampler {
   }
 
   func apply(format: Bool, copy: Bool, compact: Bool = false) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    guard format else { return copy && copyCurrent() }
     guard !formatting else { return false }
     let original = content
     let change = copy ? clipboard.board.changeCount : nil
     do {
       guard !original.isEmpty else { throw UtilityError.empty }
       try Task.checkCancellation()
-      if format {
-        guard editingJSON else { return false }
-        failure = nil
-        let pending = Task.detached(priority: .userInitiated) {
-          try JSONFormatter.format(original, compact: compact)
-        }
-        job = pending
-        let result = await withTaskCancellationHandler {
-          await pending.result
-        } onCancel: {
-          pending.cancel()
-        }
-        guard job == pending else { return false }
-        job = nil
-        try Task.checkCancellation()
-        json = try result.get()
+      guard editingJSON else { return false }
+      failure = nil
+      let pending = Task.detached(priority: .userInitiated) {
+        try JSONFormatter.format(original, compact: compact)
       }
+      job = pending
+      let result = await withTaskCancellationHandler {
+        await pending.result
+      } onCancel: {
+        pending.cancel()
+      }
+      guard job == pending else { return false }
+      job = nil
+      try Task.checkCancellation()
+      json = try result.get()
       if copy {
         guard clipboard.board.changeCount == change else { throw ClipboardError.changed }
         try copyText(content)
@@ -164,15 +178,28 @@ enum ColorSampler {
   }
 }
 
+enum EditorOrigin {
+  case standalone, selection, regions, history, pin
+  var backLabel: String {
+    switch self {
+    case .standalone: tr("取消")
+    case .selection: tr("返回选区")
+    case .regions: tr("返回选字")
+    case .history: tr("返回历史")
+    case .pin: tr("返回贴图")
+    }
+  }
+}
+
 struct TextToolView: View {
   @ObservedObject private var language = LanguageSettings.shared
   @ObservedObject var tools: TextTools
-  var close: () -> Void
+  var back: () -> Void
+  var commit: () -> Void
+  var origin: EditorOrigin
   @FocusState private var focused: Bool
-  private func run(format: Bool, copy: Bool, compact: Bool = false) {
-    Task {
-      if await tools.apply(format: format, copy: copy, compact: compact), copy { close() }
-    }
+  private func format(compact: Bool) {
+    Task { _ = await tools.apply(format: true, copy: false, compact: compact) }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -199,48 +226,44 @@ struct TextToolView: View {
             .allowsHitTesting(false)
         }
       if let message = tools.message { Text(message).foregroundStyle(Color.issueText) }
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          hint
-          Spacer()
-          actions
+      HStack(spacing: 8) {
+        if tools.formatting {
+          ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
+          Button(tr("取消"), action: tools.cancelFormatting)
+        } else if tools.editingJSON {
+          Button(tr("压缩")) { format(compact: true) }
+          Button(tr("格式化")) { format(compact: false) }
+        } else {
+          Button(tr("合并换行"), action: tools.mergeLines)
+          Button(tr("整理空格"), action: tools.cleanSpaces)
+          Button(tr("恢复原文"), action: tools.restoreOriginal).disabled(!tools.canRestore)
         }
-        VStack(alignment: .leading, spacing: 6) {
-          hint
-          HStack {
-            Spacer()
-            actions
-          }
-        }
+        Spacer()
+        Text(origin == .history ? tr("不修改原记录") : tr("草稿仅保留到退出"))
+          .font(.callout).foregroundStyle(Color.supportingText).lineLimit(2)
       }
-    }.frame(minWidth: 490, minHeight: 250).padding(16).onAppear { focused = true }
-  }
-
-  private var hint: some View {
-    Text(tr("草稿仅保留到退出")).font(.callout).foregroundStyle(Color.supportingText)
-  }
-
-  @ViewBuilder private var actions: some View {
-    if tools.formatting {
-      ProgressView().controlSize(.small).accessibilityLabel(tr("格式化中…"))
-      Button(tr("取消"), action: tools.cancelFormatting)
-    } else if tools.editingJSON {
-      Button(tr("压缩")) { run(format: true, copy: false, compact: true) }
-      Button(tr("格式化")) { run(format: true, copy: false) }
-      Button(tr("原样复制")) { run(format: false, copy: true) }
-      Button(tr("格式化并复制")) { run(format: true, copy: true) }.primaryAction()
-    } else {
-      Button(tr("合并换行"), action: tools.mergeLines)
-      Button(tr("整理空格"), action: tools.cleanSpaces)
-      Button(tr("恢复原文"), action: tools.restoreOriginal).disabled(!tools.canRestore)
-      Button(tr("复制")) { run(format: false, copy: true) }.primaryAction()
+      Divider()
+      HStack {
+        Button(origin.backLabel, action: back).help(tr("返回，不复制  Esc"))
+        Spacer()
+        Text(tr("⌘C 复制选中内容")).font(.callout).foregroundStyle(Color.supportingText)
+        Button(tr("复制并关闭  ⌘↩"), action: commit)
+          .primaryAction().disabled(tools.formatting || tools.content.isEmpty)
+      }
+    }.frame(minWidth: 490, minHeight: 250).padding(InteractionStyle.panelInset).onAppear {
+      focused = true
     }
   }
 }
 
 final class TextToolPanel: NSPanel {
   private let tools: TextTools
-  init(tools: TextTools) {
+  private let origin: EditorOrigin
+  var onReturn: ((Bool) -> Void)?
+  private var copied = false
+
+  init(tools: TextTools, origin: EditorOrigin = .standalone) {
+    self.origin = origin
     self.tools = tools
     super.init(
       contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered,
@@ -251,21 +274,47 @@ final class TextToolPanel: NSPanel {
     isReleasedWhenClosed = false
     level = .pinKitDialog
     contentViewController = NSHostingController(
-      rootView: TextToolView(tools: tools) { [weak self] in self?.close() })
+      rootView: TextToolView(
+        tools: tools, back: { [weak self] in self?.close() },
+        commit: { [weak self] in self?.commit() }, origin: origin))
     setContentSize(.init(width: 560, height: 360))
     center()
   }
-  @objc private func refreshLanguage() { title = tools.editingJSON ? tr("格式化 JSON") : tr("识字结果") }
+  @objc private func refreshLanguage() {
+    title = tools.editingJSON ? tr("编辑 JSON") : origin == .history ? tr("编辑副本") : tr("编辑文字")
+  }
+  func commit() {
+    guard isVisible, (firstResponder as? NSTextView)?.hasMarkedText() != true,
+      tools.copyCurrent()
+    else { return }
+    copied = true
+    close()
+  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    handleEditingKey(event) || super.performKeyEquivalent(with: event)
+    if (firstResponder as? NSTextView)?.hasMarkedText() == true {
+      return super.performKeyEquivalent(with: event)
+    }
+    let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    if flags == .command && (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter) {
+      if !event.isARepeat { commit() }
+      return true
+    }
+    if flags.isEmpty && event.keyCode == kVK_Escape {
+      if !event.isARepeat { cancelOperation(nil) }
+      return true
+    }
+    return handleEditingKey(event) || super.performKeyEquivalent(with: event)
   }
   override func cancelOperation(_ sender: Any?) {
     if tools.formatting { tools.cancelFormatting() } else { close() }
   }
   override func close() {
+    let callback = onReturn
+    onReturn = nil
     tools.cancelFormatting()
     super.close()
     contentViewController = nil
+    callback?(copied)
   }
 }
 
@@ -302,7 +351,7 @@ final class TextToolPanel: NSPanel {
           } label: {
             Text(tr("查看与编辑")).fontWeight(.semibold).foregroundStyle(.white)
               .padding(.horizontal, 12).padding(.vertical, 6)
-              .background(Color(red: 0.03, green: 0.33, blue: 0.74), in: Capsule())
+              .background(Color(nsColor: InteractionStyle.primary), in: Capsule())
           }.buttonStyle(.plain)
         }
       }.padding(.leading, 16).padding(.trailing, open == nil ? 16 : 6).padding(

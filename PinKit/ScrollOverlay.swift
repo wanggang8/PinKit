@@ -50,6 +50,7 @@ final class ScrollOverlay: ObservableObject {
   @Published var finishing = false
   var hasFrame: Bool { progress != nil }
   var onDone: () -> Void = {}
+  var onCopy: () -> Void = {}
   var onCancel: () -> Void = {}
 
   init(area: CGRect, screen: CGRect) {
@@ -91,7 +92,7 @@ final class ScrollOverlay: ObservableObject {
     preview.contentView = picture
     controls.onDone = { [weak self] in
       guard let self else { return }
-      if let join { onApply(join) } else { onDone() }
+      if let join { onApply(join) } else if hasFrame && !finishing { onCopy() }
     }
     controls.onCancel = { [weak self] in
       guard let self else { return }
@@ -115,7 +116,7 @@ final class ScrollOverlay: ObservableObject {
   }
 
   func show(autoScroll: AutoScroll = AutoScroll()) {
-    let width = min(536, screen.width)
+    let width = min(608, screen.width)
     let height: CGFloat = 62
     let x = max(screen.minX, min(area.midX - width / 2, screen.maxX - width))
     let y = max(screen.minY, min(area.maxY - height, screen.maxY - height))
@@ -252,7 +253,7 @@ private struct ScrollBar: View {
     case .permission: return ("lock", tr("自动滚动暂不可用"))
     case .covered: return ("hand.draw", tr("请移开工具栏，再点继续"))
     case .blocked: return ("hand.raised", tr("无法自动滚动，请手动滚动"))
-    case .stalled: return ("pause", autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或完成"))
+    case .stalled: return ("pause", autoScroll.direction == nil ? tr("页面没有滚动") : tr("没有新内容，可继续或复制"))
     default: break
     }
     if autoScroll.state == .paused && model.progress?.status != .reversed {
@@ -358,7 +359,6 @@ private struct ScrollBar: View {
             } label: {
               Label(tr("自动向下"), systemImage: "arrow.down").fixedSize().frame(minWidth: 70)
             }
-            .primaryAction()
             .scrollButton("scroll.down", in: model)
             .help(tr("自动向下滚动"))
           }
@@ -377,12 +377,10 @@ private struct ScrollBar: View {
         }
         Divider().frame(height: 20)
         Button(tr("取消"), action: model.onCancel).help(tr("取消截图"))
-        let done = Button(tr("完成"), action: model.onDone)
-        if choosing {
-          done
-        } else {
-          done.primaryAction().disabled(!model.hasFrame || model.finishing)
-        }
+        Button(tr("编辑长图"), action: model.onDone)
+          .disabled(!model.hasFrame || model.finishing)
+        Button(tr("复制长图"), action: model.onCopy)
+          .primaryAction().disabled(!model.hasFrame || model.finishing)
       }
     }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
       .coordinateSpace(name: "scrollBar")

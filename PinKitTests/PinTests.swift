@@ -328,7 +328,7 @@ extension PinTests {
     pins.onRecognize = { received = $0 }
     let picture = try XCTUnwrap(pin.contentView?.subviews.first { $0 is NSImageView })
     let menu = try XCTUnwrap(picture.menu)
-    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("识别文字") }))
+    menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == tr("复制文字") }))
     XCTAssertEqual(received, image)
     let destination = NSPasteboard.withUniqueName()
     defer { destination.releaseGlobally() }

@@ -1,5 +1,18 @@
 # 更新记录 · Changelog
 
+## 未发布 · Unreleased
+
+- 历史识字期间可以立即复制另一条记录，旧识别结果不会覆盖新的选择。
+- Copy another item while History is recognizing text. Late results no longer override your new selection.
+
+- 历史单击复制，眼睛按钮和方向键控制预览。图上选字不再默认选第一行，工具栏避开正文。复制成功关闭临时画布，可从菜单恢复最近一份标注或长图草稿。
+- In History, click to copy and use the eye or arrow keys to preview. Pick text without a preselected line or a toolbar covering the selection. After copying, resume the most recent marked or scrolling capture from the menu bar.
+
+- 截图工具栏可展开标注。支持复制文字、先编辑、在图上选行和直接复制长图。文字与 JSON 编辑器用 ⌘↩ 复制当前内容并返回。
+- 历史提供编辑副本和图片文字操作。贴图可直接复制文字，识别结果只有确认完整才会复用。
+- Expand Markup to annotate, copy or review text, select lines in an image, or copy a scrolling capture directly. Use ⌘↩ to copy the current text or JSON draft and return.
+- Edit a copy from History or copy text from a pin. Only verified complete recognition results are reused.
+
 ## [0.5.1](https://github.com/wanggang8/PinKit/releases/tag/v0.5.1) · 正式版 / Release
 
 - **升级前请退出拾屏。** 0.5.1 首次打开 0.5.0 的历史库会重建索引，保留记录和收藏。0.5.0 无法读取升级后的库。如需回退，请先备份整个 `~/Library/Application Support/PinKit/History/` 目录。更早版本的 `history.sqlite` 不会导入。

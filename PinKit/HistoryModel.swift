@@ -28,7 +28,12 @@ enum HistoryFilter: String, CaseIterable {
   var openPrivacy: () -> Void = {}
   var notify: (String) -> Void = { _ in }
   var onEditImage: (Clip) -> Void = { _ in }
-  var onRecognize: (Clip, Int) -> Void = { _, _ in }
+  var onTextCopied: (String, Bool) -> Void = { _, _ in }
+  var onDelivered: () -> Void = {}
+  var onReview: (String, Bool, Bool) -> Void = { _, _, _ in }
+  var imageText: (Clip) async throws -> String = { _ in throw UtilityError.recognitionFailed }
+  @Published private var command: (id: UUID, action: Action, task: Task<Void, Never>)?
+  var reviewing: Bool { command?.action == .review || command?.action == .recognize }
   @Published var destination: SmartPaste.Destination?
   @Published var optionHeld = false
   var copyReason: SmartPaste.CopyReason?
@@ -91,21 +96,28 @@ enum HistoryFilter: String, CaseIterable {
   @Published private(set) var sources: [String] = []
   private var revision = 0
   private var removal: Task<HistoryStore.Entry, Error>?
-  private var pointer: CGPoint?
   private static let synchronousSearchBytes = 32 * 1024
   private var pendingStep = 0
+  // A provisional first hit must not replace an explicit choice or an undo target.
+  private var chosenDuringSearch: String?
   private var pendingCopy: (index: Int?, copyOnly: Bool, change: Int)?
   private let thumbnails = NSCache<NSString, CGImage>()
   private var languageChange: AnyCancellable?
 
   var rowFrames: [String: CGRect] = [:]
-  var listFrame: CGRect = .zero
-  func hover(_ id: String, at point: CGPoint) {
-    guard discardRequest == nil, pointer != point, results.contains(where: { $0.id == id }) else {
+  private func select(_ id: String) {
+    if searchTask != nil { chosenDuringSearch = id }
+    selected = id
+  }
+
+  func preview(_ id: String) {
+    guard active, discardRequest == nil, results.contains(where: { $0.id == id }) else {
       return
     }
-    pointer = point
-    selected = id
+    cancelRead()
+    pendingStep = 0
+    select(id)
+    failure = nil
   }
 
   private func refreshSearch(
@@ -113,15 +125,15 @@ enum HistoryFilter: String, CaseIterable {
     refine: Bool = false
   ) {
     if !initialLoad {
+      cancelRead()
       pendingStep = 0
-      pendingCopy = nil
     }
     discardRequest = nil
+    chosenDuringSearch = nil
     revision &+= 1
     removal?.cancel()
     searchTask?.cancel()
     searchTask = nil
-    pointer = NSEvent.mouseLocation
     let previous = refine ? refinement : nil
     refinement = nil
     matches = [:]
@@ -193,10 +205,14 @@ enum HistoryFilter: String, CaseIterable {
       selected = results[min(pendingStep, results.count - 1)].id
     } else {
       let shown = searchTask == nil ? nil : selected
-      let retained = [shown, preferred].compactMap { $0 }.first { id in
+      let retained = [chosenDuringSearch, preferred, shown].compactMap { $0 }.first { id in
         results.contains { $0.id == id }
       }
       selected = retained ?? (results.isEmpty ? nil : results[min(fallback, results.count - 1)].id)
+    }
+    chosenDuringSearch = nil
+    if let request = discardRequest, current?.id != request.id || current?.unavailable != true {
+      discardRequest = nil
     }
     pendingStep = 0
     if let request = pendingCopy {
@@ -242,7 +258,9 @@ enum HistoryFilter: String, CaseIterable {
             matches = hits
             rows = first
             results = first
-            selected = first.first?.id
+            if !first.contains(where: { $0.id == selected }) {
+              selected = first.first(where: { $0.id == preferred })?.id ?? first.first?.id
+            }
           }
           try Task.checkCancellation()
           matches = hits
@@ -251,12 +269,18 @@ enum HistoryFilter: String, CaseIterable {
             keys.compactMap { hits[$0.id]?.rank == rank ? $0.id : nil }
           }
         }
-        let goal = preferred.flatMap { ids.firstIndex(of: $0) } ?? fallback
         var loaded = [HistoryRow]()
         var cursor = 0
-        while cursor < ids.count
-          && loaded.count <= max(goal, pendingStep, HistoryStore.pageCount - 1)
-        {
+        var anchor: String?
+        var goal = fallback
+        while cursor < ids.count {
+          // The user can choose a different partial result while a page is being read.
+          let requested = chosenDuringSearch ?? preferred ?? selected
+          if requested != anchor {
+            anchor = requested
+            goal = requested.flatMap { ids.firstIndex(of: $0) } ?? fallback
+          }
+          guard loaded.count <= max(goal, pendingStep, HistoryStore.pageCount - 1) else { break }
           let end = min(ids.count, cursor + HistoryStore.pageCount)
           loaded += try await history.store.page(Array(ids[cursor..<end]))
           try Task.checkCancellation()
@@ -285,7 +309,7 @@ enum HistoryFilter: String, CaseIterable {
   var error: String? { failure?.localizedDescription }
   @Published private(set) var loading = true
   private var active = true
-  private var working = false
+  private var undoing = false
 
   init(history: HistoryService, pins: PinBoard) {
     self.history = history
@@ -318,6 +342,7 @@ enum HistoryFilter: String, CaseIterable {
   }
   func close() {
     active = false
+    cancelRead()
     destination = nil
     undoItem = nil
     thumbnails.removeAllObjects()
@@ -344,6 +369,7 @@ enum HistoryFilter: String, CaseIterable {
   func confirm(index: Int? = nil, copyOnly: Bool = false) {
     guard active, discardRequest == nil else { return }
     if loading || (searchTask != nil && !results.indices.contains(index ?? 0)) || pendingStep != 0 {
+      cancelRead()
       pendingCopy = (index, copyOnly, history.clipboard.board.changeCount)
     } else {
       copyResult(at: index, copyOnly: copyOnly)
@@ -360,84 +386,168 @@ enum HistoryFilter: String, CaseIterable {
   }
 
   func step(_ delta: Int) {
+    cancelRead()
     discardRequest = nil
     if loading
       || (searchTask != nil
         && (results.isEmpty || pendingStep != 0 || (delta > 0 && selected == results.last?.id)))
     {
-      pendingCopy = nil
       let currentIndex = results.firstIndex(where: { $0.id == selected }) ?? 0
       pendingStep = max(0, (pendingStep == 0 ? currentIndex : pendingStep) + delta)
       return
     }
-    pointer = NSEvent.mouseLocation
     let list = results
     guard !list.isEmpty else { return }
     let i = list.firstIndex { $0.id == selected } ?? 0
     if i + delta >= list.count && hasMore {
       pendingStep = i + delta
-      pendingCopy = nil
       extendPage()
       return
     }
     let target = min(list.count - 1, max(0, i + delta))
-    selected = list[target].id
+    select(list[target].id)
+  }
+
+  func cancelReview() {
+    if reviewing { cancelRead() }
+  }
+
+  private func cancelRead() {
+    pendingCopy = nil
+    guard let command, command.action.isRead else { return }
+    self.command = nil
+    command.task.cancel()
   }
 
   @Published var discardRequest: HistoryRow?
-  enum Action { case copy, pin, star, remove, discard, edit, recognize, save }
-  @discardableResult func submit(_ action: Action, on row: HistoryRow?, copyOnly: Bool = false)
-    -> Task<Void, Never>
-  {
-    let count = action == .recognize || action == .copy ? history.clipboard.board.changeCount : nil
-    return Task { [revision] in
-      guard self.revision == revision else { return }
-      await act(action, on: row, copyOnly: copyOnly, initialCount: count)
+  enum Action {
+    case copy, pin, star, remove, discard, edit, recognize, review, save
+
+    var isRead: Bool {
+      switch self {
+      case .copy, .review, .recognize, .edit, .save, .pin: true
+      case .star, .remove, .discard: false
+      }
     }
   }
+
+  // Take ownership before yielding. The old reader may ignore cancellation until after our write.
+  private func beginCommand() -> Bool {
+    guard active, !undoing, command == nil || command?.action.isRead == true else { return false }
+    cancelRead()
+    pendingStep = 0
+    return true
+  }
+
+  private func canDiscard(_ row: HistoryRow) -> Bool {
+    discardRequest?.id == row.id && selected == row.id && row.unavailable
+  }
+
+  @discardableResult func submit(
+    _ action: Action, on row: HistoryRow?, copyOnly: Bool = false, initialCount: Int? = nil
+  ) -> Task<Void, Never> {
+    guard let row, let index = results.firstIndex(where: { $0.id == row.id }) else {
+      return Task {}
+    }
+    // A stale confirmation must not cancel a newer command.
+    let target = results[index]
+    guard action != .discard || canDiscard(target), beginCommand() else { return Task {} }
+    if action == .remove && target.unavailable {
+      // Present the confirmation at input time, before pagination can replace this row.
+      failure = nil
+      select(target.id)
+      discardRequest = target
+      return Task {}
+    }
+    if action != .discard { discardRequest = nil }
+    if action == .review || action == .recognize { select(target.id) }
+    let id = UUID()
+    let change =
+      action == .recognize || action == .copy
+      ? initialCount ?? history.clipboard.board.changeCount : nil
+    let task = Task { [revision] in
+      defer { if command?.id == id { command = nil } }
+      guard active, self.revision == revision, !Task.isCancelled else { return }
+      await perform(action, on: target, index: index, copyOnly: copyOnly, change: change)
+    }
+    command = (id, action, task)
+    return task
+  }
+
   func act(_ action: Action, on row: HistoryRow?, copyOnly: Bool = false, initialCount: Int? = nil)
     async
   {
-    let visible = results
-    guard active, !working, let id = row?.id, let index = visible.firstIndex(where: { $0.id == id })
-    else {
-      return
-    }
-    working = true
-    failure = nil
-    defer { working = false }
-    let row = visible[index]
-    if action == .discard {
-      guard discardRequest?.id == id && row.unavailable else { return }
-    }
-    discardRequest = nil
-    if row.unavailable && action != .star && action != .discard {
-      if action == .remove {
-        selected = row.id
-        discardRequest = row
-      } else {
-        failure = HistoryError.unavailable
+    guard !Task.isCancelled else { return }
+    let task = submit(action, on: row, copyOnly: copyOnly, initialCount: initialCount)
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+      Task { @MainActor [weak self] in
+        guard let self, let command, command.task == task, command.action.isRead else { return }
+        self.command = nil
       }
+    }
+  }
+
+  private func perform(
+    _ action: Action, on row: HistoryRow, index: Int, copyOnly: Bool, change: Int?
+  ) async {
+    let id = row.id
+    failure = nil
+    if action == .discard {
+      guard canDiscard(row) else { return }
+      discardRequest = nil
+    }
+    if row.unavailable && action != .star && action != .discard {
+      failure = HistoryError.unavailable
       return
     }
     let started = revision
-    let change = action == .copy ? initialCount ?? history.clipboard.board.changeCount : nil
     do {
       @MainActor func readClip() async throws -> Clip {
         let clip = try await history.store.clip(row.id)
-        guard active, revision == started else { throw CancellationError() }
+        guard active, revision == started, !Task.isCancelled else { throw CancellationError() }
         return clip
       }
       switch action {
-      case .edit, .recognize:
-        let before = initialCount ?? history.clipboard.board.changeCount
+      case .review, .recognize:
+        guard row.kind.isImage || (action == .review && row.kind == .text) else { return }
+        let historyRevision = history.revision
+        let clip = try await readClip()
+        let text: String
+        if clip.kind == .text {
+          text = try await Task.detached(priority: .userInitiated) {
+            guard let body = clip.text else { throw HistoryError.invalidText }
+            return body
+          }.value
+        } else {
+          text = try await imageText(clip)
+        }
+        guard active, revision == started, selected == row.id, !Task.isCancelled else { return }
+        if action == .review {
+          onReview(text, row.format == .json, clip.canRecord)
+          return
+        }
+        guard history.clipboard.board.changeCount == change else { throw ClipboardError.changed }
+        var result = Clip.text(text)
+        result.canRecord = clip.canRecord
+        try history.clipboard.copy(
+          result, record: clip.canRecord && history.revision == historyRevision)
+        command = nil
+        onTextCopied(text, clip.canRecord)
+        dismiss()
+        onDelivered()
+      case .edit:
         guard row.kind.isImage else { return }
         let clip = try await readClip()
+        command = nil
         dismiss()
-        if action == .edit { onEditImage(clip) } else { onRecognize(clip, before) }
+        onEditImage(clip)
       case .save:
         guard row.kind.isImage else { return }
         let clip = try await readClip()
+        command = nil
         dismiss()
         NSApp.activate(ignoringOtherApps: true)
         do {
@@ -447,6 +557,7 @@ enum HistoryFilter: String, CaseIterable {
         guard row.kind.isImage else { return }
         let clip = try await readClip()
         try pins.pin(clip)
+        command = nil
         dismiss()
       case .copy:
         let clip = try await readClip()
@@ -454,7 +565,10 @@ enum HistoryFilter: String, CaseIterable {
         try history.clipboard.copy(clip)
         let target = copyOnly ? nil : destination
         let written = history.clipboard.ownChange
+        // Closing the window invalidates pending reads, but not a committed smart paste.
+        command = nil
         dismiss()
+        onDelivered()
         guard let target, let written, let text = clip.text else { return }
         let outcome = await history.smartPaste.deliver(
           text, to: target, clipboard: history.clipboard, change: written)
@@ -473,6 +587,7 @@ enum HistoryFilter: String, CaseIterable {
         if active {
           discardStale(id)
           failure = nil
+          refreshSearch(preferred: selected, fallbackIndex: revision == started ? index : 0)
         }
       case .remove:
         await history.flush()
@@ -481,56 +596,76 @@ enum HistoryFilter: String, CaseIterable {
         removal = operation
         defer { removal = nil }
         let removed = try await operation.value
-        guard active, let position = rows.firstIndex(where: { $0.id == row.id }) else { return }
-        let original = directory?.firstIndex(where: { $0.id == row.id }) ?? position
-        undoItem = (removed, rows[position], original)
-        directory?.remove(at: original)
-        rows.remove(at: position)
-        thumbnails.removeAllObjects()
+        guard let original = removeFromSnapshot(id) else { return }
+        undoItem = (removed, row, original)
         refreshSearch(preferred: selected, fallbackIndex: revision == started ? index : 0)
       }
     } catch is CancellationError {
       return
     } catch HistoryError.missing {
-      if active, revision == started { discardStale(id) }
+      if active, revision == started, !Task.isCancelled { discardStale(id) }
     } catch HistoryError.unavailable {
-      if active, revision == started {
+      if active, revision == started, !Task.isCancelled {
         if let i = rows.firstIndex(where: { $0.id == id }) { rows[i].unavailable = true }
         if let i = results.firstIndex(where: { $0.id == id }) { results[i].unavailable = true }
         failure = HistoryError.unavailable
       }
-    } catch { self.failure = error }
+    } catch {
+      if active, revision == started, !Task.isCancelled { self.failure = error }
+    }
   }
+  // In paged mode the directory owns the snapshot order. A ranked page may omit the row.
+  private func removeFromSnapshot(_ id: String) -> Int? {
+    guard active else { return nil }
+    let original: Int
+    if directory != nil {
+      guard let index = directory?.firstIndex(where: { $0.id == id }) else { return nil }
+      original = index
+      directory?.remove(at: index)
+      rows.removeAll { $0.id == id }
+    } else {
+      guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+      original = index
+      rows.remove(at: index)
+    }
+    thumbnails.removeAllObjects()
+    return original
+  }
+
   func discardStale(_ id: String) {
-    guard active, let position = rows.firstIndex(where: { $0.id == id }) else { return }
-    let original = directory?.firstIndex(where: { $0.id == id }) ?? position
-    directory?.remove(at: original)
+    guard let original = removeFromSnapshot(id) else { return }
     refinement = nil
     if let index = undoItem?.index, original < index { undoItem?.index = index - 1 }
-    rows.remove(at: position)
-    thumbnails.removeAllObjects()
+    if discardRequest?.id == id { discardRequest = nil }
     matches[id] = nil
     results.removeAll { $0.id == id }
     if selected == id { selected = nil }
     if results.isEmpty && hasMore { extendPage() }
     failure = HistoryError.missing
   }
-  func undo() async {
-    guard active, !working, let entry = undoItem?.entry else { return }
-    working = true
-    defer { working = false }
-    do {
-      try await history.store.restore(entry)
-      guard active, let undoItem else { return }
-      self.undoItem = nil
-      failure = nil
-      // Keep the panel snapshot stable until the next open, including keyboard shortcuts.
-      if directory != nil {
-        directory?.insert(HistoryKey(undoItem.row), at: undoItem.index)
-      } else {
-        rows.insert(undoItem.row, at: undoItem.index)
+  @discardableResult func submitUndo() -> Task<Void, Never> {
+    guard let entry = undoItem?.entry, beginCommand() else { return Task {} }
+    discardRequest = nil
+    undoing = true
+    return Task {
+      defer { undoing = false }
+      do {
+        try await history.store.restore(entry)
+        guard active, let undoItem else { return }
+        self.undoItem = nil
+        failure = nil
+        // Keep the panel snapshot stable until the next open, including keyboard shortcuts.
+        if directory != nil {
+          directory?.insert(HistoryKey(undoItem.row), at: undoItem.index)
+        } else {
+          rows.insert(undoItem.row, at: undoItem.index)
+        }
+        refreshSearch(preferred: undoItem.row.id)
+      } catch {
+        if active { self.failure = error }
       }
-      refreshSearch(preferred: undoItem.row.id)
-    } catch { self.failure = error }
+    }
   }
+
+  func undo() async { await submitUndo().value }
 }

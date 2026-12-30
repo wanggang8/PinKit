@@ -65,8 +65,6 @@ final class WindowTests: XCTestCase {
     var cancelled = false
     view.onCancel = { cancelled = true }
     view.cancelOperation(nil)
-    XCTAssertFalse(cancelled)
-    view.cancelOperation(nil)
     XCTAssertTrue(cancelled)
   }
 
@@ -94,15 +92,24 @@ final class WindowTests: XCTestCase {
 
 extension WindowTests {
   func testCompactToolbar() throws {
+    _ = NSApplication.shared
     let bar = CaptureBar()
     for width in [900, 340, 425, 720] {
       bar.fit(width: CGFloat(width))
       XCTAssertLessThanOrEqual(bar.frame.width, CGFloat(width))
       let buttons = bar.subviews.compactMap { $0 as? NSButton }
-      for button in buttons {
-        XCTAssertFalse(button.isHidden)
-        XCTAssertTrue(bar.bounds.contains(button.frame))
-        XCTAssertFalse(buttons.contains { $0 !== button && $0.frame.intersects(button.frame) })
+      let markup = try XCTUnwrap(buttons.first { $0.toolTip == tr("标注") })
+      for expanded in [false, true] {
+        XCTAssertLessThanOrEqual(bar.frame.width, CGFloat(width))
+        let visible = buttons.filter { !$0.isHidden }
+        XCTAssertEqual(visible.contains { $0.toolTip == tr("矩形") }, expanded)
+        XCTAssertTrue(visible.contains { $0.toolTip == tr("箭头") })
+        XCTAssertTrue(visible.contains { $0.toolTip == tr("复制图片 ⌘C") })
+        for button in visible {
+          XCTAssertTrue(bar.bounds.contains(button.frame))
+          XCTAssertFalse(visible.contains { $0 !== button && $0.frame.intersects(button.frame) })
+        }
+        markup.performClick(nil)
       }
     }
   }
@@ -225,7 +232,7 @@ extension WindowTests {
     let titles = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title)
     XCTAssertEqual(
       titles,
-      ["区域截图", "滚动截图", "贴图", "历史", "框选识字", "屏幕取色", "格式化 JSON", "语言 / Language", "设置…", "退出拾屏"])
+      ["区域截图", "滚动截图", "贴图", "历史", "框选识字", "屏幕取色", "编辑 JSON", "语言 / Language", "设置…", "退出拾屏"])
     let index = try XCTUnwrap(menu.items.firstIndex(where: { $0.title == "设置…" }))
     menu.performActionForItem(at: index)
     let window = try XCTUnwrap(NSApp.windows.first { $0 is SettingsWindow && $0.isVisible })
@@ -304,6 +311,7 @@ extension WindowTests {
     try move(.leftMouseDown, .init(x: 96, y: 155), in: second.canvas)
     XCTAssertFalse(pins.hidden)
     XCTAssertEqual(pasteboard.string(forType: .string), "#FF0000")
+    XCTAssertNil(session.activeCanvas)
     XCTAssertEqual(second.canvas.editor.selection, state)
   }
 }
@@ -340,6 +348,12 @@ extension WindowTests {
     await pending.value
     XCTAssertEqual(board.string(forType: .string), "刚复制的内容")
     XCTAssertEqual(draft, "之前的结果")
+    XCTAssertNotNil(session.pendingResult)
+    session.notice.dismiss()
+    session.takePendingResult()
+    XCTAssertTrue(draft.contains("2026"))
+    XCTAssertNil(session.pendingResult)
+    XCTAssertEqual(board.string(forType: .string), "刚复制的内容")
     XCTAssertFalse(view.busy)
     XCTAssertEqual(view.editor.selection, selection)
     settings.history.policy.copies = true
@@ -351,8 +365,13 @@ extension WindowTests {
     let rows = try await settings.history.store.list()
     XCTAssertEqual(rows.map(\.title), [draft])
     XCTAssertEqual(view.editor.selection, selection)
+    XCTAssertNil(session.activeCanvas)
     session.notice.dismiss()
-    view.recognizeSelection()
+    session.present([frame], purpose: .capture)
+    let reopened = try XCTUnwrap(
+      NSApp.windows.compactMap { $0 as? CapturePanel }.first { $0.isVisible }?.canvas)
+    reopened.restoreRegion(try XCTUnwrap(selection))
+    reopened.recognizeSelection()
     let cancelled = try XCTUnwrap(session.recognition)
     session.finish()
     draft = "更新后的草稿"
@@ -590,7 +609,7 @@ extension WindowTests {
     XCTAssertEqual(view.editor.selection?.marks.count, 2)
   }
 
-  func testMenuOCRNoticeAvoidsRepositionedToolbar() async throws {
+  func testMenuOCRClosesMarkedCanvasAndKeepsRecoverableDraft() async throws {
     let id = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
     let board = TestBoard()
@@ -618,22 +637,29 @@ extension WindowTests {
     try move(.leftMouseDown, .init(x: 2, y: 2), in: view)
     try move(.leftMouseUp, .init(x: 778, y: 178), in: view)
     let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
+    bar.send(.tool(.arrow))
+    try move(.leftMouseDown, CGPoint(x: 65, y: 40), in: view)
+    try move(.leftMouseDragged, CGPoint(x: 95, y: 68), in: view)
+    try move(.leftMouseUp, CGPoint(x: 95, y: 68), in: view)
+    XCTAssertTrue(view.hasEdits)
     bar.move(CGPoint(x: 60, y: 16))
     view.layoutSubtreeIfNeeded()
     let before = view.editor.selection
     let menu = try XCTUnwrap(app.status.menu)
     app.menuNeedsUpdate(menu)
-    let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "识别选区文字" })
+    let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "复制文字" })
     menu.performActionForItem(at: index)
     let pending = try XCTUnwrap(session.recognition)
     await pending.value
-    view.layoutSubtreeIfNeeded()
-    let toolbar = panel.convertToScreen(view.convert(view.toolbar.frame, to: nil))
-    let popup = try XCTUnwrap(session.notice.panel)
-    XCTAssertTrue(screen.visibleFrame.contains(popup.frame))
-    XCTAssertFalse(
-      toolbar.intersects(popup.frame), "toolbar \(toolbar) intersects notice \(popup.frame)")
-    XCTAssertEqual(view.editor.selection, before)
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertNil(session.activeCanvas)
+    XCTAssertTrue(session.canRestoreDraft)
+    XCTAssertTrue(screen.visibleFrame.contains(try XCTUnwrap(session.notice.panel).frame))
+    app.menuNeedsUpdate(menu)
+    let resume = try XCTUnwrap(menu.items.firstIndex { $0.title == tr("继续编辑截图") && !$0.isHidden })
+    menu.performActionForItem(at: resume)
+    XCTAssertEqual(session.activeCanvas?.editor.selection?.marks.count, before?.marks.count)
+    XCTAssertNil(session.draft)
     XCTAssertEqual(board.writes, 1)
     XCTAssertTrue(board.text?.contains("2026") == true)
   }

@@ -42,12 +42,55 @@ final class CaptureController {
   }
   var onResult: (String, Bool) -> Void = { _, _ in }
   var editResult: () -> Void = {}
+  var reviewResult: (CaptureView?) -> Void = { _ in }
+  private(set) weak var resultCanvas: CaptureView?
+  private(set) var pendingResult: (text: String, canRecord: Bool)?
+  func takePendingResult() {
+    if let pendingResult {
+      self.pendingResult = nil
+      onResult(pendingResult.text, pendingResult.canRecord)
+    }
+  }
   var moreMenu: () -> NSMenu? = { nil }
   private(set) var recognition: Task<Void, Never>?
   private let settings: Preferences
   private var panels: [CapturePanel] = []
   private(set) var task: Task<Void, Never>?
   private var previousApplication: NSRunningApplication?
+  private(set) var draft: CaptureDraft?
+  var canRestoreDraft: Bool { draft != nil && panels.isEmpty && scrolling == nil && task == nil }
+
+  func discardDraft() { draft = nil }
+
+  func restoreDraft() {
+    guard canRestoreDraft, let draft, let screen = pins.targetScreen(),
+      let display = Display.connected.first(where: { $0.bounds == screen.frame })
+    else { return }
+    previousApplication = ReturnFocus.source
+    notice.dismiss()
+    present(
+      [FrozenDisplay(display: display, image: draft.image, canRecord: draft.canRecord)],
+      purpose: .capture)
+    panels.first?.canvas.restoreDraft(draft)
+    self.draft = nil
+  }
+
+  func endTemporaryCapture() {
+    if let view = activeCanvas, view.hasEdits {
+      guard view.commitText() else { return }
+      do { draft = try view.makeDraft() } catch {
+        notice.show(tr("无法暂存标注，已保留选区。"), near: view)
+        return
+      }
+    }
+    finish()
+  }
+
+  func receivedText(_ text: String, canRecord: Bool, from canvas: CaptureView? = nil) {
+    pendingResult = nil
+    resultCanvas = canvas
+    onResult(text, canRecord)
+  }
 
   init(settings: Preferences, pins: PinBoard) {
     self.settings = settings
@@ -57,7 +100,7 @@ final class CaptureController {
     guard let panel = panels.first else { return }
     NSApp.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
-    panel.makeFirstResponder(panel.canvas)
+    panel.canvas.focusContent()
   }
   func toggleTools() {
     guard let view = activeCanvas else { return }
@@ -100,6 +143,7 @@ final class CaptureController {
       return
     }
     let display = view.frameImage.display
+    let canRecord = view.frameImage.canRecord
     let rect = selection.rect
     guard display.bounds == panel.frame else {
       notice.show(CaptureError.displayChanged.localizedDescription, near: view)
@@ -127,14 +171,23 @@ final class CaptureController {
       panel.close()
     }
     panels.removeAll()
+    var copyRequest: (change: Int, revision: UInt64)?
+    session.onCopyRequested = { [weak self] in
+      guard let self else { return }
+      copyRequest = (self.pins.clipboard.board.changeCount, self.settings.history.revision)
+    }
     session.onFinish = { [weak self, weak session] result in
       guard let self, let session, self.scrolling === session else { return }
       session.close()
       self.scrolling = nil
       switch result {
       case .success(let image):
-        self.present([FrozenDisplay(display: display, image: image)], purpose: .capture)
-        self.panels.first?.canvas.selectLongImage()
+        let frame = FrozenDisplay(display: display, image: image, canRecord: canRecord)
+        if let copyRequest {
+          self.copyLongImage(frame, change: copyRequest.change, revision: copyRequest.revision)
+        } else {
+          self.editLongImage(frame)
+        }
       case .failure(let error):
         self.finish()
         if error is ScrollTargetError {
@@ -147,6 +200,37 @@ final class CaptureController {
       }
     }
     session.start(display: display, rect: rect, dismissing: selectionWindow, source: scrollSource)
+  }
+
+  private func editLongImage(_ frame: FrozenDisplay) {
+    present([frame], purpose: .capture)
+    panels.first?.canvas.selectLongImage()
+  }
+
+  func copyLongImage(_ frame: FrozenDisplay, change: Int, revision: UInt64) {
+    guard task == nil else { return }
+    task = Task {
+      defer { task = nil }
+      do {
+        let data = try await Task.detached(priority: .userInitiated) { [image = frame.image] in
+          try Renderer.encodePNG(image)
+        }.value
+        try Task.checkCancellation()
+        var clip = Clip(kind: .capture, data: data, canRecord: frame.canRecord)
+        clip.indexableCapture = true
+        try copyImage(clip, change: change, revision: revision)
+      } catch {
+        guard !Task.isCancelled else { return }
+        editLongImage(frame)
+        notice.show(error.localizedDescription, near: activeCanvas)
+      }
+    }
+  }
+
+  private func copyImage(_ clip: Clip, change: Int, revision: UInt64) throws {
+    guard change == pins.clipboard.board.changeCount else { throw ClipboardError.changed }
+    try pins.clipboard.copy(clip, record: clip.canRecord && revision == settings.history.revision)
+    finish()
   }
 
   func cancelRecognition() {
@@ -164,6 +248,7 @@ final class CaptureController {
     guard scrolling == nil, task == nil, NSApp.modalWindow == nil else { return }
     cancelRecognition()
     if let canvas = activeCanvas {
+      canvas.endPickingText()
       if canvas.picking && purpose != .color { completeColor(nil) }
       if purpose == .scroll && !canvas.longImage {
         beginScroll(canvas)
@@ -174,15 +259,14 @@ final class CaptureController {
         return
       }
       if purpose == .color {
+        guard canvas.commitText() else { return }
         pins.hidden = true
         canvas.purpose = .color
         return
       }
     }
     guard mayReplaceCanvas() else { return }
-    if panels.isEmpty {
-      previousApplication = NSWorkspace.shared.frontmostApplication
-    }
+    if panels.isEmpty { previousApplication = ReturnFocus.source }
     for panel in panels { panel.canvas.operation = .refreshing }
     task = Task {
       defer {
@@ -231,7 +315,7 @@ final class CaptureController {
     return true
   }
 
-  func editImage(_ clip: Clip) {
+  func editImage(_ clip: Clip, returnTo origin: NSRunningApplication? = nil) {
     guard task == nil, scrolling == nil, mayReplaceCanvas(),
       let screen = pins.targetScreen(),
       let display = Display.connected.first(where: { $0.bounds == screen.frame })
@@ -246,9 +330,9 @@ final class CaptureController {
           notice.show(tr("图片过小，无法标注。"))
           return
         }
+        if panels.isEmpty { previousApplication = origin }
         let frame = FrozenDisplay(display: display, image: image, canRecord: clip.canRecord)
-        present([frame], purpose: .capture)
-        panels.first?.canvas.selectLongImage()
+        editLongImage(frame)
       } catch { if !Task.isCancelled { report(error) } }
     }
   }
@@ -265,12 +349,20 @@ final class CaptureController {
       panel.canvas.purpose = purpose
       panel.canvas.onCancel = { [weak self] in
         guard let self else { return }
-        if recognition != nil { cancelRecognition() } else { finish() }
+        if recognition != nil { cancelRecognition() } else { endTemporaryCapture() }
       }
       panel.canvas.onColor = { [weak self] in self?.completeColor($0) }
       panel.canvas.onOCR = { [weak self, weak panel] selection in
         guard let panel else { return }
-        self?.recognize(panel.canvas, selection: selection, closeOnSuccess: false)
+        self?.recognize(panel.canvas, selection: selection, edit: false)
+      }
+      panel.canvas.onEditOCR = { [weak self, weak panel] selection in
+        guard let panel else { return }
+        self?.recognize(panel.canvas, selection: selection, edit: true)
+      }
+      panel.canvas.onSelectOCR = { [weak self, weak panel] selection in
+        guard let panel else { return }
+        self?.selectText(panel.canvas, selection: selection)
       }
       panel.canvas.onScroll = { [weak self, weak panel] in
         if let panel { self?.beginScroll(panel.canvas) }
@@ -285,7 +377,7 @@ final class CaptureController {
           beginScroll(panel.canvas)
         } else if panel.canvas.purpose == .ocr, let selection = panel.canvas.editor.selection {
           panel.canvas.purpose = .capture
-          recognize(panel.canvas, selection: selection, closeOnSuccess: true)
+          recognize(panel.canvas, selection: selection, edit: panel.canvas.keepEditing)
         } else if settings.quick && !panel.canvas.longImage && !panel.canvas.keepEditing {
           panel.canvas.output(.copy)
         }
@@ -307,7 +399,9 @@ final class CaptureController {
       do {
         try pins.clipboard.copy(.text(value))
         notice.show(tr("%@ 已复制", value))
-      } catch { showError(error, title: tr("未能复制色值")) }
+        endTemporaryCapture()
+      } catch { notice.show(error.localizedDescription, near: activeCanvas) }
+      return
     }
     if let canvas = activeCanvas {
       canvas.purpose = .capture
@@ -317,26 +411,75 @@ final class CaptureController {
     }
   }
 
-  private func recognize(_ view: CaptureView, selection: Selection, closeOnSuccess: Bool) {
-    recognize(near: view, canRecord: view.frameImage.canRecord, closeOnSuccess: closeOnSuccess) {
+  private func selectText(_ view: CaptureView, selection: Selection) {
+    guard recognition == nil else { return }
+    view.operation = .recognizing
+    recognition = Task { [self, view] in
+      do {
+        let input = try await Renderer.recognitionInput(view.frameImage.image, selection: selection)
+        let regions = try await TextRecognizer().regions(input.0, rect: input.1)
+        try Task.checkCancellation()
+        endRecognition()
+        view.pickText(regions) { [weak self, weak view] text, action in
+          guard let self, let view, self.activeCanvas === view else { return false }
+          let allowed = view.frameImage.canRecord
+          if action != .edit {
+            do {
+              var clip = Clip.text(text)
+              clip.canRecord = allowed
+              try self.pins.clipboard.copy(clip, record: allowed)
+            } catch {
+              self.notice.show(error.localizedDescription, near: view)
+              return false
+            }
+          }
+          self.receivedText(text, canRecord: allowed, from: view)
+          if action == .edit {
+            self.reviewResult(view)
+          } else {
+            if action == .finish { self.returnFromText(view, copied: true) }
+            self.notice.show(tr("文字已复制"), near: view)
+          }
+          return true
+        }
+      } catch {
+        guard !Task.isCancelled else { return }
+        endRecognition()
+        notice.show(error.localizedDescription, near: view)
+      }
+    }
+  }
+
+  func returnFromText(_ view: CaptureView, copied: Bool) {
+    guard activeCanvas === view else { return }
+    if copied { endTemporaryCapture() } else if NSApp.isActive { resume() }
+  }
+
+  private func recognize(_ view: CaptureView, selection: Selection, edit: Bool) {
+    recognize(near: view, canRecord: view.frameImage.canRecord, edit: edit) {
       let input = try await Renderer.recognitionInput(view.frameImage.image, selection: selection)
       try Task.checkCancellation()
       return try await self.recognizeText(input.0, input.1)
     }
   }
 
-  func recognizeImage(_ clip: Clip, initialCount: Int? = nil) {
+  func recognizeImage(_ clip: Clip, initialCount: Int? = nil, edit: Bool = false) {
     guard scrolling == nil, task == nil else { return }
     cancelRecognition()
     recognize(
-      near: nil, canRecord: clip.canRecord, closeOnSuccess: false, initialCount: initialCount
+      near: nil, canRecord: clip.canRecord, edit: edit, initialCount: initialCount
     ) {
-      try await self.recognizeClip(clip)
+      try await self.imageText(clip)
     }
   }
 
+  func imageText(_ clip: Clip) async throws -> String {
+    if clip.hasFullRecognition, let text = clip.recognized, !text.isEmpty { return text }
+    return try await recognizeClip(clip)
+  }
+
   private func recognize(
-    near view: CaptureView?, canRecord: Bool, closeOnSuccess: Bool,
+    near view: CaptureView?, canRecord: Bool, edit: Bool,
     initialCount: Int? = nil, readText: @escaping @MainActor () async throws -> String
   ) {
     guard recognition == nil else { return }
@@ -349,11 +492,17 @@ final class CaptureController {
         let text = try await readText()
         try Task.checkCancellation()
         endRecognition()
+        pendingResult = nil
+        resultCanvas = view
+        if edit {
+          notice.dismiss()
+          onResult(text, canRecord)
+          reviewResult(view)
+          return
+        }
         guard pins.clipboard.board.changeCount == change else {
-          notice.show(tr("剪贴板已更新，未复制识字结果。"), near: view) { [onResult, editResult] in
-            onResult(text, canRecord)
-            editResult()
-          }
+          pendingResult = (text, canRecord)
+          notice.show(tr("剪贴板已更新，未复制识字结果。"), near: view, open: editResult)
           return
         }
         onResult(text, canRecord)
@@ -366,8 +515,8 @@ final class CaptureController {
           notice.show(error.localizedDescription, near: view, open: editResult)
           return
         }
-        if closeOnSuccess { finish() }
-        notice.show(tr("文字已复制"), near: view, open: editResult)
+        if let view { returnFromText(view, copied: true) }
+        notice.show(tr("文字已复制"))
       } catch {
         guard recognition != nil && !Task.isCancelled else { return }
         endRecognition()
@@ -376,7 +525,9 @@ final class CaptureController {
     }
   }
 
-  private func deliver(_ view: CaptureView, selection: Selection, to destination: Destination) {
+  private func deliver(
+    _ view: CaptureView, selection: Selection, to destination: Destination
+  ) {
     guard task == nil else { return }
     view.operation = .exporting
     let image = view.frameImage.image
@@ -416,12 +567,13 @@ final class CaptureController {
           guard saved, !Task.isCancelled else { return }
           if revision == history.revision { history.record(clip) }
         case .copy:
-          guard change == pins.clipboard.board.changeCount else {
+          guard let change else { return }
+          do { try copyImage(clip, change: change, revision: revision) } catch ClipboardError
+            .changed
+          {
             notice.show(tr("剪贴板已更新，保留选区供再次复制。"), near: view)
             return
           }
-          try pins.clipboard.copy(clip, record: revision == history.revision)
-          finish()
         case .pin:
           try pins.pin(clip)
           if revision == history.revision { history.record(clip) }
@@ -466,10 +618,9 @@ final class CaptureController {
     task?.cancel()
     for panel in panels { panel.close() }
     panels.removeAll()
-    if NSApp.isActive, let previousApplication, previousApplication != .current {
-      previousApplication.activate()
-    }
+    ReturnFocus.restore(previousApplication)
     previousApplication = nil
+    resultCanvas = nil
   }
 
   private func report(_ error: Error) {

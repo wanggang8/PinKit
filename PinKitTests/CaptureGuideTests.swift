@@ -198,7 +198,7 @@ extension CaptureGuideTests {
     }
     try key(kVK_Tab, flags: .shift)
     let copy = try XCTUnwrap(panel.firstResponder as? NSButton)
-    XCTAssertEqual(copy.title, tr("复制"))
+    XCTAssertEqual(copy.title, tr("复制图片"))
     try key(kVK_Tab)
     XCTAssertTrue(panel.firstResponder === bar)
     for button in bar.subviews.compactMap({ $0 as? NSButton }).filter({

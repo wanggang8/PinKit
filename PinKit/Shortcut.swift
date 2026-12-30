@@ -22,9 +22,9 @@ enum Command: String, CaseIterable {
     case .scroll: tr("滚动截图")
     case .pin: tr("贴图")
     case .history: tr("历史")
-    case .ocr: tr("识别文字")
+    case .ocr: tr("框选识字")
     case .color: tr("屏幕取色")
-    case .json: tr("格式化 JSON")
+    case .json: tr("编辑 JSON")
     }
   }
 

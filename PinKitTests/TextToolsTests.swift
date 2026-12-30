@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 
 @testable import PinKit
@@ -280,5 +281,45 @@ extension TextToolsTests {
         }
       }
     }
+  }
+}
+
+extension TextToolsTests {
+  func testCopyAndReturnWaitsForSuccessAndEscOnlyReturns() throws {
+    let board = TestBoard()
+    let tools = TextTools(Clipboard(board))
+    tools.json = #"{"count": 40}"#
+    func press(_ code: Int, in panel: TextToolPanel) throws {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero,
+          modifierFlags: code == kVK_Escape ? [] : [.command], timestamp: 0,
+          windowNumber: panel.windowNumber, context: nil, characters: "",
+          charactersIgnoringModifiers: "",
+          isARepeat: false, keyCode: UInt16(code)))
+      XCTAssertTrue(panel.performKeyEquivalent(with: event))
+    }
+    var returns = [Bool]()
+    let panel = TextToolPanel(tools: tools)
+    defer { panel.close() }
+    panel.onReturn = { returns.append($0) }
+    panel.makeKeyAndOrderFront(nil)
+    board.rejectWrites = true
+    try press(kVK_Return, in: panel)
+    XCTAssertTrue(returns.isEmpty)
+    XCTAssertTrue(panel.isVisible)
+    board.rejectWrites = false
+    try press(kVK_Return, in: panel)
+    XCTAssertEqual(returns, [true])
+    XCTAssertEqual(board.text, tools.json)
+    XCTAssertFalse(panel.isVisible)
+    let originalWrites = board.writes
+    let review = TextToolPanel(tools: tools, origin: .history)
+    defer { review.close() }
+    review.onReturn = { returns.append($0) }
+    review.makeKeyAndOrderFront(nil)
+    try press(kVK_Escape, in: review)
+    XCTAssertEqual(returns, [true, false])
+    XCTAssertEqual(board.writes, originalWrites)
   }
 }

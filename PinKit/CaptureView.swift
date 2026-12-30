@@ -4,6 +4,8 @@ import Carbon.HIToolbox
 final class CaptureView: NSView, NSTextFieldDelegate {
   let frameImage: FrozenDisplay
   var onOCR: (Selection) -> Void = { _ in }
+  var onEditOCR: (Selection) -> Void = { _ in }
+  var onSelectOCR: (Selection) -> Void = { _ in }
   var onColor: (String?) -> Void = { _ in }
   var quickCopy = false
   private(set) var keepEditing = false
@@ -82,17 +84,61 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   private var imageSize: CGSize {
     CGSize(width: frameImage.image.width, height: frameImage.image.height)
   }
+  private var textRegions: TextRegions?
+  func focusContent() {
+    if let textRegions {
+      window?.makeFirstResponder(textRegions)
+    } else {
+      window?.makeFirstResponder(self)
+    }
+  }
+  var selectingText: Bool { textRegions != nil }
+  func pickText(
+    _ regions: [TextRecognizer.Region], deliver: @escaping (String, TextRegions.Action) -> Bool
+  ) {
+    guard !regions.isEmpty, selection != nil else { return }
+    let picker = TextRegions(frame: bounds, regions: regions)
+    picker.deliver = deliver
+    picker.reveal = { [weak self] line in
+      guard let self, longImage else { return }
+      let box = pageBounds
+      let delta = line.minY < box.minY ? line.minY - box.minY : max(0, line.maxY - box.maxY)
+      if delta != 0 {
+        scrollPage(to: scrollOffset + delta)
+        layoutSubtreeIfNeeded()
+      }
+    }
+    picker.onExit = { [weak self] in self?.endPickingText() }
+    textRegions = picker
+    addSubview(picker)
+    invalidate()
+    layoutSubtreeIfNeeded()
+    window?.makeFirstResponder(picker)
+  }
+  func endPickingText() {
+    guard let picker = textRegions else { return }
+    picker.removeFromSuperview()
+    textRegions = nil
+    window?.makeFirstResponder(self)
+    invalidate()
+  }
   private var scrollOffset: CGFloat = 0
+  private var textBounds: CGRect {
+    guard let textRegions else { return bounds }
+    var box = safeArea
+    box.size.height = max(1, box.height - textRegions.reservedHeight)
+    return box
+  }
   private var pageBounds: CGRect {
     let area = safeArea
     let header: CGFloat = 38
-    let footer: CGFloat = area.width < 720 ? 98 : 60
+    let footer: CGFloat = 98
     return CGRect(
       x: area.minX, y: area.minY + header, width: area.width,
       height: max(1, area.height - header - footer))
   }
   private var space: ImageSpace {
-    guard longImage else { return ImageSpace(pixels: imageSize, bounds: bounds) }
+    guard longImage else { return ImageSpace(pixels: imageSize, bounds: textBounds) }
     return ImageSpace(
       pixels: imageSize, bounds: pageBounds, scrollOffset: scrollOffset,
       pixelScale: frameImage.display.scale)
@@ -109,6 +155,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     let offset = min(maximum, max(0, position))
     guard scrollOffset != offset else { return }
     scrollOffset = offset
+    if textRegions != nil { needsLayout = true }
     needsDisplay = true
     window?.invalidateCursorRects(for: self)
   }
@@ -133,6 +180,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     refreshLanguage()
     addSubview(toolbar)
     toolbar.isHidden = true
+    bar.onResize = { [weak self] in self?.invalidate() }
     bar.send = { [weak self] command in self?.perform(command) }
     bar.move = { [weak self] point in
       self?.manualPosition = point
@@ -148,7 +196,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     case .capture: setAccessibilityLabel(tr("截图画布，Tab 切换窗口，回车选中，Esc 取消"))
     case .color: setAccessibilityLabel(tr("屏幕取色，方向键微调，回车复制，Esc 取消"))
     case .scroll: setAccessibilityLabel(tr("框选滚动内容，避开固定栏   ·   Esc 取消"))
-    case .ocr: setAccessibilityLabel(tr("框选识字区域   ·   右键或 Esc 取消"))
+    case .ocr: setAccessibilityLabel(tr("松手复制文字   ·   按住 ⌥ 松手先编辑   ·   Esc 取消"))
     }
     setAccessibilityValue(nil)
     typing?.placeholderString = tr("输入标注文字")
@@ -167,6 +215,17 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   func restoreRegion(_ region: Selection) {
     editor.commit(region)
     window?.acceptsMouseMovedEvents = false
+    invalidate()
+  }
+
+  func makeDraft() throws -> CaptureDraft {
+    try CaptureDraft(frame: frameImage, editor: editor, scrollOffset: scrollOffset)
+  }
+  func restoreDraft(_ draft: CaptureDraft) {
+    longImage = true
+    editor = draft.editor
+    window?.acceptsMouseMovedEvents = false
+    scrollPage(to: draft.scrollOffset)
     invalidate()
   }
 
@@ -189,6 +248,13 @@ final class CaptureView: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
+    if let textRegions, let selection {
+      toolbar.isHidden = true
+      textRegions.area = space.viewRect(selection.rect)
+      textRegions.clipArea = longImage ? pageBounds : textBounds
+      textRegions.position(in: safeArea)
+      return
+    }
     toolbar.isHidden = !canEdit || hiddenTools || selection == nil
     guard let selection, !toolbar.isHidden else { return }
     setAccessibilityValue(
@@ -275,7 +341,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         purpose == .scroll
         ? tr("框选滚动内容，避开固定栏   ·   Esc 取消")
         : ocr
-          ? tr("框选识字区域   ·   右键或 Esc 取消")
+          ? tr("松手复制文字   ·   按住 ⌥ 松手先编辑   ·   Esc 取消")
           : quickCopy ? tr("点击窗口或拖动框选   ·   按住 ⌥ 松手编辑") : tr("点击窗口或拖动框选   ·   右键或 Esc 取消")
       label(hint, x: nil, y: safeArea.minY + 26)
       return
@@ -285,7 +351,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     if longImage { c.clip(to: pageBounds.insetBy(dx: -5, dy: -5)) }
     NSColor.white.setStroke()
     NSBezierPath(rect: r).stroke()
-    guard !hiddenTools else {
+    guard !hiddenTools, textRegions == nil else {
       c.restoreGState()
       return
     }
@@ -582,7 +648,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     return false
   }
 
-  private func commitText() -> Bool {
+  func commitText() -> Bool {
     guard let field = typing, var current = editor.selection else { return true }
     guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
     let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -660,8 +726,12 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     case .redo:
       selectedIndex = nil
       editor.redo()
-    case .save: output(.save)
+    case .save:
+      output(NSApp.currentEvent?.modifierFlags.contains(.option) == true ? .quickSave : .save)
     case .ocr: recognizeSelection()
+    case .editOCR: recognizeSelection(edit: true)
+    case .selectOCR:
+      if commitText(), let selection = editor.selection { onSelectOCR(selection) }
     case .scroll: if !longImage && commitText() { onScroll() }
     case .pin: output(.pin)
     case .copy: output(.copy)
@@ -670,9 +740,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     invalidate()
   }
 
-  func recognizeSelection() {
+  func recognizeSelection(edit: Bool = false) {
     guard !busy, commitText(), let selection = editor.selection else { return }
-    onOCR(selection)
+    if edit { onEditOCR(selection) } else { onOCR(selection) }
   }
 
   func output(_ destination: CaptureController.Destination) {
@@ -681,7 +751,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   }
 
   override func cancelOperation(_ sender: Any?) {
-    if picking {
+    if textRegions != nil {
+      endPickingText()
+    } else if picking {
       onColor(nil)
     } else if busy {
       onCancel()
@@ -689,10 +761,6 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       endText()
     } else if gesture != nil {
       cancelGesture()
-    } else if tool != .move || selectedIndex != nil {
-      selectedIndex = nil
-      tool = .move
-      invalidate()
     } else {
       onCancel()
     }
@@ -729,6 +797,14 @@ final class CaptureView: NSView, NSTextFieldDelegate {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if let textRegions { return textRegions.performKeyEquivalent(with: event) }
+    if event.keyCode == kVK_Return
+      && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+      !picking, editor.selection != nil, gesture == nil
+    {
+      if !event.isARepeat { output(.copy) }
+      return true
+    }
     if typing != nil { return window?.handleEditingKey(event) == true }
     guard canEdit, editor.selection != nil else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -737,12 +813,14 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     case (UInt16(kVK_ANSI_Z), [.command, .shift]): perform(.redo)
     case (UInt16(kVK_ANSI_C), .command): perform(.copy)
     case (UInt16(kVK_ANSI_S), .command): perform(.save)
+    case (UInt16(kVK_ANSI_S), [.command, .shift]): output(.quickSave)
     default: return false
     }
     return true
   }
 
   override func keyDown(with event: NSEvent) {
+    if textRegions != nil { return }
     if event.keyCode == kVK_Escape {
       cancelOperation(nil)
       return
@@ -806,6 +884,9 @@ final class CaptureView: NSView, NSTextFieldDelegate {
       return
     case kVK_Delete, kVK_ForwardDelete:
       if !event.isARepeat { perform(.delete) }
+      return
+    case kVK_ANSI_O:
+      if !event.isARepeat { recognizeSelection(edit: event.modifierFlags.contains(.shift)) }
       return
     case kVK_ANSI_P:
       if !event.isARepeat { output(.pin) }

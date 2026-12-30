@@ -5,19 +5,26 @@ private final class ToolButton: NSButton {
   override var allowsVibrancy: Bool { false }
   private let primary: Bool
   private let labelKey: String
+  private let caption: String?
+  var preferredWidth: CGFloat { caption == nil ? 34 : 110 }
+  var compact = false { didSet { refreshLanguage() } }
   var selected = false { didSet { if selected != oldValue { style() } } }
   private var hovering = false
   let perform: () -> Void
 
-  init(_ symbol: String, title: String, primary: Bool = false, perform: @escaping () -> Void) {
+  init(
+    _ symbol: String, title: String, primary: Bool = false, caption: String? = nil,
+    perform: @escaping () -> Void
+  ) {
     labelKey = title
     self.primary = primary
+    self.caption = caption
     self.perform = perform
-    super.init(frame: NSRect(x: 0, y: 0, width: primary ? 74 : 34, height: 34))
+    super.init(frame: NSRect(x: 0, y: 0, width: caption != nil ? 112 : 34, height: 34))
     isBordered = false
     bezelStyle = .regularSquare
     image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-    imagePosition = primary ? .imageLeading : .imageOnly
+    imagePosition = caption != nil ? .imageLeading : .imageOnly
     imageHugsTitle = true
     refreshLanguage()
     target = self
@@ -33,14 +40,17 @@ private final class ToolButton: NSButton {
 
   required init?(coder: NSCoder) { nil }
   func refreshLanguage() {
-    self.title = primary ? tr("复制") : ""
+    let label = caption.map { tr($0) } ?? ""
+    self.title = label
     if primary {
       attributedTitle = NSAttributedString(
-        string: tr("复制"),
+        string: label,
         attributes: [
           .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
         ])
     }
+    // AppKit changes the image position when assigning a title.
+    imagePosition = compact || label.isEmpty ? .imageOnly : .imageLeading
     toolTip = tr(labelKey)
     image?.accessibilityDescription = toolTip
     setAccessibilityLabel(toolTip)
@@ -69,17 +79,18 @@ private final class ToolButton: NSButton {
 
   private func style() {
     let fill: NSColor
-    if primary || selected {
-      fill = NSColor(
-        srgbRed: 0.03, green: hovering ? 0.33 : 0.40, blue: hovering ? 0.74 : 0.86, alpha: 1)
+    if primary {
+      fill = hovering ? InteractionStyle.pressed : InteractionStyle.primary
+    } else if selected {
+      fill = InteractionStyle.selection
     } else {
       fill = NSColor.labelColor.withAlphaComponent(hovering && isEnabled ? 0.14 : 0)
     }
     layer?.backgroundColor = fill.cgColor
-    layer?.borderColor = NSColor.white.withAlphaComponent(0.85).cgColor
+    layer?.borderColor = NSColor.systemBlue.withAlphaComponent(0.8).cgColor
     layer?.borderWidth = selected ? 1.5 : 0
     let foreground: NSColor =
-      primary || selected || effectiveAppearance.darkControls ? .white : .black
+      primary || effectiveAppearance.darkControls ? .white : .black
     contentTintColor = foreground
   }
 
@@ -121,7 +132,7 @@ final class CaptureBar: NSView {
     case ink(Ink)
     case size(CGFloat)
     case delete, editText
-    case undo, redo, ocr, scroll, pin, save, copy, cancel
+    case undo, redo, ocr, editOCR, selectOCR, scroll, pin, save, copy, cancel
   }
 
   var moreMenu: () -> NSMenu? = { nil }
@@ -144,9 +155,12 @@ final class CaptureBar: NSView {
       updateSwatch()
     }
   }
-  private var nextX: CGFloat = 28
-  private var original: [NSRect] = []
-  private var wrapped = false
+  var onResize: () -> Void = {}
+  private var markupButton: ToolButton!
+  private var markup: [ToolButton] = []
+  private var actions: [ToolButton] = []
+  private var expanded = false
+  private var lastWidth: CGFloat = 0
 
   init() {
     super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 46))
@@ -155,27 +169,32 @@ final class CaptureBar: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.toolbar)
     focusRingType = .exterior
-    for tool in Tool.allCases where !Tool.additional.contains(tool) {
+    markupButton = ToolButton("pencil.tip", title: "标注", caption: "标注") { [weak self] in
+      self?.toggleMarkup()
+    }
+    place(markupButton)
+    for tool in Tool.allCases where !Tool.additional.contains(tool) && tool != .arrow {
       tools[tool] = add(tool.symbol, tool.rawValue, .tool(tool))
     }
     swatch = ToolButton("circle.fill", title: "标注颜色") { [weak self] in self?.chooseInk() }
     place(swatch)
-    divide()
     undoButton = add("arrow.uturn.backward", "撤销 ⌘Z", .undo)
     redoButton = add("arrow.uturn.forward", "重做 ⇧⌘Z", .redo)
-    divide()
+    markup = Array(actions.dropFirst())
+    actions = [markupButton]
+    tools[.arrow] = add(Tool.arrow.symbol, Tool.arrow.rawValue, .tool(.arrow))
     scrollButton = add("arrow.up.and.down.square", "滚动截图", .scroll)
-    add("text.viewfinder", "识别选区文字并复制", .ocr)
     add("pin", "贴出选区 P", .pin)
     add("square.and.arrow.down", "保存 PNG ⌘S", .save)
     moreButton = ToolButton("ellipsis", title: "更多操作") { [weak self] in self?.showMore() }
     place(moreButton)
     add("xmark", "取消截图", .cancel)
-    nextX += 6
-    add("doc.on.doc", "复制截图 ⌘C", .copy, primary: true)
+    add("text.cursor", "在图上选字", .selectOCR)
+    add("square.and.pencil", "编辑文字 ⇧O", .editOCR, caption: "编辑文字")
+    add("text.viewfinder", "复制文字 O", .ocr, caption: "复制文字")
+    add("doc.on.doc", "复制图片 ⌘C", .copy, primary: true, caption: "复制图片")
     refreshLanguage()
-    original = subviews.map(\.frame)
-    setFrameSize(NSSize(width: nextX + 4, height: 46))
+    fit(width: .greatestFiniteMagnitude)
   }
 
   required init?(coder: NSCoder) { nil }
@@ -187,32 +206,47 @@ final class CaptureBar: NSView {
     updateSwatch()
   }
 
+  private func toggleMarkup() {
+    expanded.toggle()
+    if !expanded { send(.tool(.move)) }
+    relayout()
+    onResize()
+  }
+
+  private func relayout() {
+    let width = lastWidth
+    lastWidth = 0
+    fit(width: width)
+  }
+
   func fit(width: CGFloat) {
-    let compact = width < nextX + 4
-    guard compact != wrapped else { return }
-    wrapped = compact
-    let split = swatch.frame.maxX
-    var nextButton: CGFloat = 4
-    for (view, originalFrame) in zip(subviews, original) {
-      var rect = originalFrame
-      view.isHidden = false
-      if compact {
-        if rect.minX <= split {
-          rect.origin.y += 38
-        } else if view is NSBox {
-          view.isHidden = true
-        } else {
-          rect.origin.x = nextButton
-          if rect.width == 34 { rect.size.width = 30 }
-          nextButton += rect.width + 2
-        }
+    guard width > 0, width != lastWidth else { return }
+    lastWidth = width
+    let inset: CGFloat = 28
+    let available = width - inset - 6
+    func arrange(_ row: [ToolButton], y: CGFloat) -> CGFloat {
+      let step = min(36, floor(available / CGFloat(row.count)))
+      // Spend spare width on the output labels first, starting with Copy Image.
+      var spare = available - step * CGFloat(row.count)
+      for button in row.reversed() {
+        let extra = max(0, button.preferredWidth + 2 - step)
+        button.compact = extra > spare
+        if !button.compact { spare -= extra }
       }
-      view.frame = rect
+      var x = inset
+      for button in row {
+        let size = button.compact ? max(1, step - 2) : button.preferredWidth
+        button.frame = CGRect(x: x, y: y, width: size, height: InteractionStyle.toolbarHeight)
+        x += size + 2
+      }
+      return x + 6
     }
-    setFrameSize(
-      compact
-        ? NSSize(width: max(split + 6, nextButton + 4), height: 84)
-        : NSSize(width: nextX + 4, height: 46))
+    let width1 = arrange(actions, y: 6)
+    let width2 = arrange(markup, y: 44)
+    for button in markup { button.isHidden = !expanded }
+    markupButton.selected = expanded
+    markupButton.setAccessibilityValue(expanded ? 1 : 0)
+    setFrameSize(NSSize(width: expanded ? max(width1, width2) : width1, height: expanded ? 84 : 46))
     needsDisplay = true
   }
 
@@ -220,34 +254,33 @@ final class CaptureBar: NSView {
     NSColor.secondaryLabelColor.setFill()
     for x in [12, 17] {
       for y in [17, 23, 29] {
-        NSBezierPath(ovalIn: NSRect(x: x, y: y + (wrapped ? 38 : 0), width: 2, height: 2)).fill()
+        NSBezierPath(ovalIn: NSRect(x: x, y: y + (expanded ? 38 : 0), width: 2, height: 2)).fill()
       }
     }
   }
 
   @discardableResult private func add(
-    _ icon: String, _ title: String, _ command: Command, primary: Bool = false
+    _ icon: String, _ title: String, _ command: Command, primary: Bool = false,
+    caption: String? = nil
   ) -> ToolButton {
-    let b = ToolButton(icon, title: title, primary: primary) { [weak self] in self?.send(command) }
+    let b = ToolButton(icon, title: title, primary: primary, caption: caption) { [weak self] in
+      self?.send(command)
+    }
     place(b)
     return b
   }
 
   private func place(_ button: ToolButton) {
-    button.setFrameOrigin(NSPoint(x: nextX, y: 6))
-    nextX += button.frame.width + 2
+    actions.append(button)
     addSubview(button)
-  }
-
-  private func divide() {
-    let line = NSBox(frame: NSRect(x: nextX + 6, y: 12, width: 1, height: 22))
-    line.boxType = .separator
-    addSubview(line)
-    nextX += 14
   }
 
   func update(_ tool: Tool, ink: Ink, editor: Editor, canScroll: Bool = true, selected: Tool? = nil)
   {
+    if !expanded && (tool != .move || selected != nil) {
+      expanded = true
+      relayout()
+    }
     currentTool = tool
     selectedTool = selected
     let extra = Tool.additional.contains(tool)
@@ -353,7 +386,7 @@ final class CaptureBar: NSView {
 
   override var acceptsFirstResponder: Bool { true }
   override var focusRingMaskBounds: NSRect {
-    NSRect(x: 6, y: wrapped ? 46 : 8, width: 17, height: 30)
+    NSRect(x: 6, y: expanded ? 46 : 8, width: 17, height: 30)
   }
 
   override func drawFocusRingMask() {

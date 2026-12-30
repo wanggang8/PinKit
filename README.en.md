@@ -36,15 +36,21 @@
 
 **Take the number with you.** Select the distance and click the text recognition tool to copy “42.6km” into your notes. To reuse the blue line in a presentation, choose Pick Color in the menu bar and click the line to copy its HEX value.
 
-Open History, Pick Color, Format JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
+Open History, Pick Color, Edit JSON or Settings from More Actions in the capture toolbar. Right-click or press H to restore a hidden toolbar. Reset Shortcuts keeps your language, copy and privacy preferences.
 
 ## Using PinKit
 
 [What changed](CHANGELOG.md) · [0.4.0 features and limitations](docs/0.4.0.md#english)
 
+> These controls are in development. Release 0.5.1 still uses the previous toolbar. See the [design rules](DESIGN.md), [interactive prototype](docs/interaction-prototype.html) and [acceptance checklist](docs/interaction-acceptance.md).
+
+- **Copy text.** Use Copy Text or press O after selecting. A successful copy closes the capture. For standalone text recognition, release to copy or hold ⌥ when releasing to edit first.
+- **Resume editing.** Copying text or a color, or canceling a marked or scrolling capture, keeps one editable draft in memory. Choose Resume Editing in the menu bar. The draft includes the original selection, including pixels under redactions, and its local annotation history. You can discard it. Clearing History, sleeping or quitting removes it too.
+- **Pick lines.** Select Text in Image lets you click or drag across lines. Start with ↑ or ↓ on a visible line, hold Shift to extend, press ⌘C to copy and stay, Return to copy and close or Esc to go back. To copy part of a line, open Edit Text, select the substring and press ⌘C.
+- **Review first.** Click Edit Text or press ⇧O. In both the text and JSON editors, ⌘↩ copies the current text and returns. Esc goes back without copying. Formatting and minifying JSON change only the draft. Use the context menu to edit text from a pin without closing it.
 - **Capture an area.** Click to select the visible rectangle of a highlighted window, or drag for a custom area. Use Tab or Shift-Tab to cycle windows and Return to select one. Tab then focuses the toolbar. Tab or Shift-Tab moves between buttons. Return activates the focused button and Esc returns to the canvas. Hold ⌥ as you release to edit even when quick copying is on. Choose **Capture Last Area** to take a fresh screenshot with the previous bounds.
-- **Edit a mark.** Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
-- **Save to a folder.** Use **Quick Save** in More Actions to choose a folder on first use. Later saves there use a unique filename. ⌘S still opens the save dialog.
+- **Edit a mark.** Open Markup to see the tools. The arrow stays visible. Press ⌘↩ while entering a text annotation to commit it and copy the image. Choose the pointer, then drag a mark or its handles. Double-click text to edit it. Right-click to change its style. Delete removes the selected mark. Find solid redaction, numbering and highlighting under **More Actions**.
+- **Save to a folder.** Use **Quick Save** in More Actions to choose a folder on first use. Later saves there use a unique filename. Press ⇧⌘S or Option-click Save for Quick Save. ⌘S opens the save dialog.
 - **Use a reference.** Drag a pin to move it. Option-drag to copy its image into another app. Lock it to click through to the app below. Use the padlock to unlock it, or manage all pins from the menu bar. Large images open as smaller previews. Zoom in to load the original or double-click to restore its size within the screen. Copying, saving and dragging use the original image.
 - **Sample a pixel.** Move the pointer, use the arrow keys for one-pixel steps and press Return. Right-click to choose HEX, RGB or HSL. Esc cancels.
 - **Edit text.** Join lines, clean up spaces or restore the original OCR result. Format or minify JSON and locate syntax errors by line and column.
@@ -57,9 +63,9 @@ Open History, Pick Color, Format JSON or Settings from More Actions in the captu
 
 1. Bring the window to the front. Press **⇧⌘2**, select content inside that window, and click **Scrolling Capture** in the toolbar. You can also choose **Scrolling Capture** from the menu bar before selecting the area.
 2. Choose **Scroll Up** to capture older messages or **Scroll Down** to continue down a page. PinKit waits for movement to settle before joining each step. The toolbar shows the image size and how many pixels have been added.
-3. You can also scroll manually in the selection. The first successful join locks the direction. **Pause** keeps the current image. If the page moves back, return to the overlap and resume in the same direction. If the page stops growing, you can wait for new content or choose **Done**.
+3. You can also scroll manually in the selection. The first successful join locks the direction. **Pause** keeps the current image. If the page moves back, return to the overlap and resume in the same direction. If the page stops growing, you can wait for new content or choose **Copy**.
 4. If the preview stops growing, scroll back until the two frames overlap. If they still do not match, click **Align**. Move the slider until the edges match across the dashed line. Use the stepper to adjust one pixel at a time. You can switch direction before the first join. Choose **Join** to add the frame or **Back** to discard the adjustment. Missing content cannot be reconstructed.
-5. Click **Done** to review and annotate the image. Scroll or use Page Up and Page Down. Home and End jump to the top and bottom.
+5. Choose **Copy** to copy the whole image or **Edit** to review and annotate it. Scroll or use Page Up and Page Down. Home and End jump to the top and bottom.
 
 Click **Cancel** to discard the capture. During capture, Return and Esc may act on the original window while it has focus.
 
@@ -69,7 +75,7 @@ Select vertical content on one display. Avoid fixed headers, animations, and rep
 
 ## Find the thing you just copied
 
-Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Earlier copies are not imported.
+Choose what to keep in Settings → History & Privacy. Once recording is on, press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> to find the chart you marked up, the distance you recognized or the color you sampled. Click an item to copy it again or star it for later. Click the eye or use the arrow keys to lock the preview. Pointer movement never changes the selection. Earlier copies are not imported.
 
 **Find a line in a long document.** History fetches 100 summaries per page. One- and two-character Chinese queries use a dedicated index. PinKit shows early matches while checking the rest of each document. It also finds nonconsecutive characters. Jump to the match, page through longer entries and copy the complete text.
 
@@ -83,7 +89,7 @@ Choose what to keep in Settings → History & Privacy. Once recording is on, pre
 
 **Copy files again.** Under Copies from other apps → Options, enable **Record file paths**. Multiple files stay together as one entry. PinKit stores only local paths and references the files currently at those paths. If a file is missing or unavailable, the clipboard stays unchanged.
 
-Right-click an image to annotate, save or recognize text. Pause recording from the menu bar. Choose **Clear History**. Favorites are kept by default.
+In the preview, choose Edit a Copy or Edit Text, or press ⌘E. Back keeps the list in place. Copying leaves the original entry intact. Images also offer Copy Text. If recognition fails, retry in the same list. Right-click an image to annotate or save it. Pause recording from the menu bar. Choose **Clear History**. Favorites are kept by default.
 
 The × in the search field clears your query and keeps the current category. Esc cancels any input composition first, then clears the query. With an empty query, Esc closes History.
 
@@ -141,7 +147,7 @@ Only two global shortcuts are set by default. Every tool is available in the men
 | Edit | ⌘Z undoes, ⇧⌘Z redoes. Drag the toolbar by its handle or press H to hide and show it |
 | Pin a reference | Press P after selecting, or copy an image and choose Pin Image. Scroll to zoom, ⌘-scroll to change opacity, double-click to restore size |
 | Retrieve an item | **⇧⌘1** opens History. Search and click to copy, use ↑ ↓ to preview and Return to copy, or press ⌘1–9 for the first nine filtered results |
-| Read text, sample a color or format JSON | Choose Recognize Text, Pick Color or Format JSON. OCR runs on-device with Vision. Colors default to HEX |
+| Read text, sample a color or format JSON | Choose Recognize Text, Pick Color or Edit JSON. OCR runs on-device with Vision. Colors default to HEX |
 
 </details>
 

@@ -36,10 +36,9 @@ struct HistorySettings: View {
                 SettingsRow(
                   "square.stack", tr("其他应用的剪贴板"), history.policy.copies ? nil : tr("先开启拾屏内复制记录")
                 ) {
-                  if history.policy.copies && history.policy.external {
-                    Button(tr("选项…")) { options = true }.controlSize(.small)
-                      .accessibilityLabel(tr("剪贴板选项"))
-                  }
+                  Button(tr("选项…")) { options = true }.controlSize(.small)
+                    .help(tr("可在开启记录前设置排除应用"))
+                    .accessibilityLabel(tr("剪贴板选项"))
                   settingSwitch(tr("记录其他应用的剪贴板"), $history.policy.external)
                     .disabled(!history.policy.copies)
                 }

@@ -134,6 +134,7 @@ final class ScrollCapture {
   private var task: Task<Void, Never>?
   private var adjustmentTask: Task<Void, Never>?
   var onFinish: (Result<CGImage, Error>?) -> Void = { _ in }
+  var onCopyRequested: () -> Void = {}
 
   init(
     area: CGRect, screen: CGRect, target: ScrollTarget? = nil, autoScroll: AutoScroll = AutoScroll()
@@ -145,6 +146,7 @@ final class ScrollCapture {
     overlay.onAdjust = { [weak self] in self?.adjust() }
     overlay.onApply = { [weak self] in self?.adjust($0) }
     overlay.onDone = { [weak self] in self?.complete() }
+    overlay.onCopy = { [weak self] in self?.complete(copy: true) }
     overlay.onCancel = { [weak self] in
       self?.autoScroll.end()
       self?.onFinish(nil)
@@ -298,10 +300,11 @@ final class ScrollCapture {
     }
   }
 
-  func complete() {
+  func complete(copy: Bool = false) {
     guard overlay.hasFrame, !overlay.finishing, adjustmentTask == nil, overlay.join == nil else {
       return
     }
+    if copy { onCopyRequested() }
     autoScroll.end()
     overlay.finishing = true
     feed.buffer.input.finish()

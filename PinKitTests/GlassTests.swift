@@ -10,7 +10,7 @@ final class GlassTests: XCTestCase {
     let bar = CaptureBar()
     let surface = ToolbarSurface(controls: bar, radius: 22)
     let buttons = bar.subviews.compactMap { $0 as? NSButton }
-    let copy = try XCTUnwrap(buttons.first { $0.title == "复制" })
+    let copy = try XCTUnwrap(buttons.first { $0.title == "复制图片" })
     var copies = 0
     bar.send = { if case .copy = $0 { copies += 1 } }
     for (reduce, contrast, motion) in [
@@ -39,6 +39,7 @@ final class GlassTests: XCTestCase {
   }
 
   func testToolbarWrappingAndHitRegions() throws {
+    _ = NSApplication.shared
     let bar = CaptureBar()
     let surface = ToolbarSurface(controls: bar, radius: 22)
     let root = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 360))
@@ -50,7 +51,8 @@ final class GlassTests: XCTestCase {
       surface.layoutSubtreeIfNeeded()
       XCTAssertEqual(bar.frame, surface.bounds)
       XCTAssertLessThanOrEqual(surface.frame.width, CGFloat(width))
-      for button in bar.subviews.compactMap({ $0 as? NSButton }) where button.isEnabled {
+      for button in bar.subviews.compactMap({ $0 as? NSButton })
+      where button.isEnabled && !button.isHidden {
         let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: root)
         XCTAssertTrue(root.hitTest(point) === button, button.toolTip ?? "")
       }
@@ -129,7 +131,8 @@ extension GlassTests {
     defer { board.releaseGlobally() }
     let tools = TextTools(Clipboard(board))
     tools.json = "{\"value\": 3}"
-    let view = NSHostingView(rootView: TextToolView(tools: tools, close: {}))
+    let view = NSHostingView(
+      rootView: TextToolView(tools: tools, back: {}, commit: {}, origin: .standalone))
     XCTAssertGreaterThan(view.fittingSize.width, 480)
     XCTAssertEqual(tools.content, "{\"value\": 3}")
     let notice = Notice()

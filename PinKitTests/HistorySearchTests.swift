@@ -93,21 +93,27 @@ final class HistorySearchTests: XCTestCase {
 }
 
 extension HistorySearchTests {
-  func testHoverAfterKeyboardAndSearchRequiresPointerMovement() async throws {
-    try await withModel { model, _ in
-      for line in ["item 1", "item 2"] { try await model.history.store.record(.text(line)) }
+  func testPreviewChangesOnlyExplicitlyAndClickCopiesItsOwnRow() async throws {
+    try await withModel { model, board in
+      for line in ["item 1", "item 2", "item 3"] {
+        try await model.history.store.record(.text(line))
+      }
       await model.load()
       let first = try XCTUnwrap(model.current)
       let last = try XCTUnwrap(model.results.last)
-      model.step(1)
-      model.hover(first.id, at: NSEvent.mouseLocation)
+      model.preview(last.id)
       XCTAssertEqual(model.current?.id, last.id)
-      model.query = "item"
-      let pt = NSEvent.mouseLocation
-      model.hover(last.id, at: pt)
-      XCTAssertEqual(model.current?.id, first.id)
-      model.hover(last.id, at: CGPoint(x: pt.x + 1, y: pt.y))
-      XCTAssertEqual(model.current?.id, last.id)
+      model.step(-1)
+      XCTAssertEqual(model.current?.title, "item 2")
+      model.preview("missing id")
+      XCTAssertEqual(model.current?.title, "item 2")
+      XCTAssertEqual(board.writes, 0)
+      var closes = 0
+      model.dismiss = { closes += 1 }
+      await model.act(.copy, on: first)
+      XCTAssertEqual(board.text, first.title)
+      XCTAssertEqual(board.writes, 1)
+      XCTAssertEqual(closes, 1)
     }
   }
 
@@ -150,7 +156,7 @@ extension HistorySearchTests {
 }
 
 extension HistorySearchTests {
-  func testImageMenuActionsDismissBeforeDeliveringOriginalWithoutCopy() async throws {
+  func testImageRecognitionKeepsSourceUntilSuccessfulWrite() async throws {
     try await withModel { model, board in
       let image = try sampleClip(kind: .image)
       let store = model.history.store
@@ -162,14 +168,33 @@ extension HistorySearchTests {
         XCTAssertEqual(clip.data, image.data)
         events.append("edit")
       }
-      model.onRecognize = { clip, _ in
+      model.imageText = { _ in throw UtilityError.noText }
+      await model.act(.recognize, on: model.current)
+      XCTAssertTrue(events.isEmpty)
+      XCTAssertNotNil(model.error)
+      model.imageText = { clip in
         XCTAssertEqual(clip.data, image.data)
         events.append("ocr")
+        return "result"
       }
-      await model.act(.edit, on: model.current)
-      await model.act(.recognize, on: model.current)
-      XCTAssertEqual(events, ["close", "edit", "close", "ocr"])
+      await model.act(.recognize, on: model.current, initialCount: board.changeCount - 1)
+      XCTAssertEqual(events, ["ocr"])
       XCTAssertEqual(board.writes, 0)
+      board.rejectWrites = true
+      await model.act(.recognize, on: model.current)
+      XCTAssertEqual(events, ["ocr", "ocr"])
+      XCTAssertNotNil(model.error)
+      board.rejectWrites = false
+      model.onTextCopied = { text, _ in
+        XCTAssertEqual(board.text, text)
+        events.append("copied")
+      }
+      await model.act(.recognize, on: model.current)
+      XCTAssertEqual(events, ["ocr", "ocr", "ocr", "copied", "close"])
+      XCTAssertEqual(board.text, "result")
+      events.removeAll()
+      await model.act(.edit, on: model.current)
+      XCTAssertEqual(events, ["close", "edit"])
     }
   }
 
@@ -354,6 +379,57 @@ extension HistorySearchTests {
         _ = try await model.thumbnail(row.id, size: 100)
         XCTFail("A closed panel still returns a preview")
       } catch is CancellationError {}
+    }
+  }
+}
+
+extension HistorySearchTests {
+  func testReviewPreservesTheOriginalAndDoesNotCopyOrDismiss() async throws {
+    try await withModel { model, board in
+      let body = #"{"key":"old"}"#
+      try await model.history.store.record(.text(body))
+      await model.load()
+      var result = ""
+      model.dismiss = { XCTFail("Review must preserve the source list") }
+      model.onReview = { text, json, allowed in
+        result = text
+        XCTAssertTrue(json)
+        XCTAssertTrue(allowed)
+      }
+      let row = try XCTUnwrap(model.current)
+      await model.act(.review, on: row)
+      XCTAssertEqual(result, body)
+      XCTAssertEqual(board.writes, 0)
+      let old = try await model.history.store.clip(row.id)
+      XCTAssertEqual(old.text, body)
+      XCTAssertEqual(model.current?.id, row.id)
+      XCTAssertFalse(model.reviewing)
+    }
+  }
+}
+
+extension HistorySearchTests {
+  func testClosingHistoryCancelsPendingReviewAndDoesNotWrite() async throws {
+    try await withModel { model, board in
+      try await model.history.store.record(sampleClip(kind: .image))
+      await model.load()
+      let started = expectation(description: "recognition started")
+      var continuation: CheckedContinuation<String, Never>?
+      model.imageText = { _ in
+        await withCheckedContinuation {
+          continuation = $0
+          started.fulfill()
+        }
+      }
+      model.onReview = { _, _, _ in XCTFail("A closed history window cannot reopen an editor") }
+      let request = model.submit(.review, on: model.current)
+      await fulfillment(of: [started], timeout: 3)
+      model.close()
+      continuation?.resume(returning: "stale result")
+      await request.value
+      XCTAssertTrue(request.isCancelled)
+      XCTAssertFalse(model.reviewing)
+      XCTAssertEqual(board.writes, 0)
     }
   }
 }

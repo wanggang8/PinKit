@@ -1,0 +1,517 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾屏 · 操作规范原型</title>
+<style>
+:root{--ink:var(--foreground,#172436);--dim:color-mix(in srgb,var(--ink) 70%,transparent);--line:var(--border,#dbe3eb);--action:light-dark(#1262c5,#80beff);--tint:color-mix(in srgb,var(--action) 10%,transparent);--blue:#0668dc;--deep:#112947;--glass:#f9fcff;--bright:#1a73ef;--sub:#516579}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
+main{max-width:840px;margin:auto;container-type:inline-size}
+html:not([data-theme]){color-scheme:light dark}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:transparent;border:0;cursor:pointer;font-weight:500;display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:0;white-space:nowrap;border-radius:7px;line-height:1.35;-webkit-tap-highlight-color:transparent;transition:background-color .12s,color .12s}
+button:not(:disabled):hover{background-color:#5383b422}
+button:active:not(:disabled){transform:scale(.978)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #3896ff;outline-offset:2px}
+input[type=checkbox],input[type=range]{accent-color:var(--blue)}
+svg.i{display:inline-block;width:1.26em;height:1.26em;flex:none;vertical-align:middle}
+nav{display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;margin:0 0 12px}
+nav button{font-size:14px;min-height:36px;padding:0 8px;color:var(--dim);flex:auto}
+nav button[aria-pressed=true]{background:var(--tint);color:var(--action);font-weight:650}
+nav .i{width:17px;height:17px}
+#desk{border-radius:var(--radius,15px);position:relative;isolation:isolate;overflow:hidden;background:#4e6892;color:var(--deep);color-scheme:light;font-size:14px;line-height:1.45;--shadow:0 12px 32px #081a3650,0 2px 5px #0316331f}
+.sky{position:absolute;inset:0;z-index:-5;width:100%;height:100%}
+.macbar{display:flex;align-items:center;gap:18px;padding:0 17px;background:#e1edffac;color:#182d49;font-size:12px;height:30px;backdrop-filter:blur(18px);white-space:nowrap;font-variant-numeric:tabular-nums}
+.macbar button{width:29px;height:24px;margin-right:-7px;font-size:15px}
+.macbar .r{margin-left:auto}
+.macbar b{font-size:13px}
+.macbar .right{display:flex;gap:12px;align-items:center}
+.macbar svg.i{width:16px;height:16px}
+#sim{position:relative;min-height:378px;padding:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;outline:none;isolation:isolate}
+#sim.dimming:before{position:absolute;content:"";inset:0;background:#12284759;z-index:-3}
+#sim .win{background:#f7f9fdfc;box-shadow:var(--shadow);border-radius:16px;overflow:hidden;width:min(100%,524px);position:relative}
+.title{display:flex;align-items:center;justify-content:space-between;padding:10px 15px;min-height:40px;background:#eaf0f7;font-weight:650;font-size:13px;position:relative}
+.lights{width:50px;display:flex;align-items:center;gap:6px}
+.lights i{width:10px;height:10px;border-radius:50%;background:#ff655f}
+.lights i+i{background:#fabe38}.lights i+i+i{background:#32c74a}
+.title>span:last-child{min-width:50px;text-align:right;color:var(--sub);font-weight:400}
+.flex,.tools,.top,.bottom,.msg,.monitor,.options,.seg,.row{display:flex;align-items:center;gap:6px}
+.flex,.bottom,.row,.top{justify-content:space-between}
+.flex,.options{flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+.small,small{color:var(--sub);font-size:12px}
+.tools{background:#f3f8fffa;padding:6px 7px;border-radius:17px;box-shadow:0 8px 22px #06173242,0 1px 3px #24365542;justify-content:center;gap:3px;max-width:100%;flex-wrap:wrap}
+.tools button,#desk .b{min-height:34px;padding:6px 10px;font-size:13px;border-radius:10px;gap:6px}
+.tools .i{width:18px;height:18px}
+.tools button.icon{width:34px;padding:0}
+.tools b.bar{display:block;background:#18334a2d;width:1px;height:19px;flex:none;margin:0 3px}
+#desk .pri{color:white;background:var(--blue);font-weight:600;padding-inline:14px}
+#desk .pri:hover{background:#0054b8}
+#desk .soft{background:#dcecff;color:#0056b9;font-weight:600}
+#desk .soft:hover{background:#c4deff}
+#desk .danger{background:#c13632;color:white}
+#desk .red{color:#b8392e}
+#desk .back{color:#334e6a}
+#desk .key{font-size:12px;opacity:.86}
+#desk .tag{background:#19314ddb;color:white;font-size:12px;padding:4px 9px;border-radius:7px;white-space:nowrap}
+#desk .ticket{position:relative;container-type:inline-size;background:white;width:min(87%,484px);border-radius:0;box-shadow:0 4px 24px #17355024;flex:none;isolation:isolate;color:#102c4d}
+#desk .crop{position:relative;margin:23px 0 4px;outline:2px solid #61c8ff;outline-offset:1px}
+.ticket .size{position:absolute;left:-3px;bottom:calc(100% + 10px);font-variant-numeric:tabular-nums}
+.handle{position:absolute;display:block;width:8px;height:8px;background:white;border:1px solid #2985cd;border-radius:2px;transform:translate(-50%,-50%);z-index:3}
+.ticket-inner{position:relative;overflow:hidden;padding:4.4cqw 5.7cqw 5cqw;text-align:left}
+.ticket-inner .brand{display:flex;align-items:center;justify-content:space-between;line-height:1.15;color:#1361ba;font-size:3.1cqw;font-weight:650;letter-spacing:.08em}
+.ticket-inner .brand>span{display:flex;align-items:center;gap:1.5cqw}
+.ticket-inner .brand svg{width:6.8cqw;height:4.5cqw}
+.ticket-inner .serial{font:500 2.6cqw/1.2 ui-monospace,SFMono-Regular,monospace;letter-spacing:.045em;color:#48627f}
+.tline{display:grid;grid-template-columns:1fr 29% 1fr;align-items:center;margin:5.4cqw 0;position:relative}
+.tline>div:last-child{text-align:right}
+.station{font-weight:740;font-size:5.9cqw;letter-spacing:.01em;line-height:1.25}
+.time{font-size:4.2cqw;font-weight:500;margin-top:1.1cqw;font-variant-numeric:tabular-nums}
+.tline .via{display:flex;flex-direction:column;text-align:center;font-variant-numeric:tabular-nums;color:#2860a2;font-size:3.15cqw;font-weight:650;gap:.85cqw}
+.via svg{width:100%;height:2cqw}.via i{font-style:normal;font-weight:400;font-size:2.5cqw}
+.meta{border-top:1px dashed #9abadd;display:flex;align-items:center;gap:5cqw;padding-top:3.9cqw;font-size:3.1cqw;font-weight:600}
+.meta>span>small{display:block;font-size:2.5cqw;letter-spacing:.04em;margin-bottom:.7cqw;font-weight:420;color:#43617e}
+.scenery{position:absolute;inset:0;z-index:-1;width:100%;height:100%}
+.ticket .smark{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.ticket .word{font:inherit;color:inherit;background:#dbeeff;border-radius:4px;padding:0 2px;outline:1px solid #2d74ce66;white-space:nowrap}
+.ticket .word.on{color:white;background:var(--blue)}
+.ticket .sticker{z-index:5;position:absolute;top:12%;right:5%;color:#bb372c;background:#fffbe4;font-size:3cqw;font-weight:650;padding:3px 6px;max-width:86%;overflow-wrap:anywhere}
+#desk .floattip{color:white;text-align:center;font-size:12px;text-shadow:0 1px 4px #051632b5}
+#desk .floatmsg{background:#172c46e6;max-width:100%;color:white;font-size:13px;padding:7px 13px;border-radius:12px;display:flex;align-items:center;gap:8px;justify-content:center;flex-wrap:wrap}
+#desk .floatmsg button{color:#b0dbff;font-weight:620;min-height:28px;padding:3px 5px}
+#desk .floatmsg .i{color:#87ecce}
+#desk .pad{padding:14px 17px}
+#desk .wtext{width:min(100%,512px)}
+.editbox, .inp{border:1px solid #c7d3e3;background:white;resize:none;border-radius:9px;padding:9px 11px;outline:none}
+.editbox{width:100%;height:124px;font-size:15px;line-height:1.6;display:block;color:#142e47}
+.editbox:focus,.inp:focus{border-color:#2379df;box-shadow:0 0 0 2px #3e97ff44}
+.fmt{font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.45}
+.inp{min-width:0;max-width:100%;height:34px}
+#desk .bottom{padding:10px 14px;flex-wrap:wrap;gap:6px;background:#eef3fa}
+#desk .top{padding:12px 16px 8px;font-weight:600}
+#desk .btns{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+#desk .note{min-height:186px;background:linear-gradient(90deg,#eef1f6 22%,white 22%);padding:19px 18px 20px calc(22% + 22px);position:relative}
+.note aside{position:absolute;top:15px;left:2%;width:18%;color:#455976;background:#dce6f2;border-radius:6px;padding:6px;font-size:12px}
+.note h2{margin:0 0 9px;font-size:19px}
+.note .stub{height:8px;background:#e3eaf1;margin:9px 0 15px;width:67%;border-radius:4px}
+.note .cursor{border-left:2px solid #147aea;min-height:20px;margin:12px 0}
+#desk .pasted{font-size:13px;color:#153351;white-space:pre-wrap;overflow-wrap:anywhere;max-height:94px;overflow:auto}
+.note .ticket{max-width:159px}
+#desk .group{border-radius:10px;background:#e1eaf4;padding:3px;display:flex;align-items:stretch;gap:3px}
+#desk .group button{flex:1;padding:5px 10px;font-size:13px;color:#3a526f;min-height:29px}
+#desk .group button.on{color:#0a315d;background:white;box-shadow:0 1px 3px #2035501c;font-weight:600}
+#desk .warn{color:#a54416;margin:6px 0 0;font-size:13px}
+#desk .line{border-bottom:1px solid #cbd7e4a6;margin:5px 0}
+#desk .row{padding:8px 0;min-height:42px;font-size:13px}
+#desk .row+.row{border-top:1px solid #d3dfebc4}
+#desk .row>span{min-width:0}
+#desk button.switch{width:33px;height:20px;background:#8290a3;border-radius:11px;flex:none;margin:4px 0}
+#desk button.switch i{width:16px;height:16px;background:white;border-radius:50%;transform:translateX(-6px);box-shadow:0 1px 3px #182b4430}
+#desk button.switch.on{background:#086be1}
+#desk button.switch.on i{transform:translateX(6px)}
+#desk .smallmenu{width:min(100%,290px);padding:6px;border-radius:14px}
+.smallmenu button{display:flex;width:100%;justify-content:start;padding:6px 10px;gap:11px;min-height:31px;font-size:13px}
+.smallmenu button .key{margin-left:auto;color:#536b82}
+.smallmenu .i{width:16px;height:16px}
+#desk .smallmenu button:hover{color:white;background:var(--blue)}
+.smallmenu button:hover .key{color:white}
+#desk .scrollbox{background:white;width:min(98%,430px);padding:13px 21px;border-radius:3px;outline:2px solid #87d8ff;max-height:215px;overflow:hidden}
+.schedule{display:grid;grid-template-columns:70px 12px 1fr;align-items:center;gap:14px;min-height:49px;font-size:13px;position:relative}
+.schedule b{font-variant-numeric:tabular-nums}
+.schedule i{border-radius:9px;box-shadow:0 0 0 2px #187cec;width:8px;height:8px;background:white;position:relative}
+.schedule i:before{content:"";position:absolute;top:-27px;left:3px;width:2px;height:24px;background:#9ac9ff}
+.schedule:first-child i:before{display:none}
+.schedule small{margin-left:9px}
+#desk .palette{display:flex;overflow:hidden;border-radius:11px;height:120px}
+.palette button{border-radius:0;flex:1;min-width:0;flex-direction:column;gap:3px;color:white}
+#desk .palette button:hover,#desk .palette .on{box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px #142e4f}
+.palette span{font-size:12px;font-weight:600;text-shadow:0 1px 3px #142e4f}
+#desk .palette .i{width:23px;height:23px}
+#desk .history{display:grid;grid-template-columns:44% 1fr;min-height:215px;border-top:1px solid #dce5ef}
+.hrows{border-right:1px solid #dce5ef;padding:6px}
+.hrow{display:flex;align-items:center;gap:4px;padding:5px 3px;border-radius:9px;margin:2px 0}
+.hrow.active{background:#dcecff}
+.hrow>button{font-size:12px;min-width:0;min-height:34px;padding:0 5px}
+.hrow button:first-child{flex:1;justify-content:flex-start}
+.hrow span{overflow:hidden;text-overflow:ellipsis}
+#desk .histpreview{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;padding:8px;min-width:0;background:white}
+.histpreview .pasted{padding:10px;max-height:139px!important}
+#desk .histpreview .ticket{width:100%}
+.histpreview .btns{justify-content:center}
+.monitor{padding:10px 2px 0;font-size:12px;gap:9px;color:var(--dim)}
+.monitor>.grow{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.monitor output{font-weight:550;color:var(--ink)}
+.monitor button{padding:4px 6px;min-height:29px;color:var(--action)}
+.monitor .stat{font-variant-numeric:tabular-nums;white-space:nowrap}
+#steps{margin:18px 0 0;border-top:1px solid var(--line);padding-top:16px}
+.flowHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}
+.flowHead strong{font-size:16px}
+.flowHead span{color:var(--dim);font-size:12px}
+.tree{display:grid;grid-template-columns:21% 8% 1fr;align-items:center;gap:0}
+.node{font-size:13px;font-weight:520;white-space:normal;min-height:37px;width:100%;padding:7px 6px;border:1px solid var(--line);border-radius:9px;line-height:1.45}
+.tree>.node{color:var(--action);background:var(--tint);border-color:color-mix(in srgb,var(--action) 28%,transparent);font-weight:600}
+.lanes{display:flex;flex-direction:column;gap:10px;position:relative}
+.path{display:grid;grid-template-columns:42% 11% 47%;align-items:center;position:relative}
+.branch{width:100%;height:100%;display:block;overflow:visible}
+.branch path{stroke:color-mix(in srgb,var(--dim) 60%,transparent);stroke-width:1.35;vector-effect:non-scaling-stroke;fill:none}
+.path>svg{width:100%;height:20px;color:color-mix(in srgb,var(--dim) 65%,transparent)}
+.node.active,.path.active .node{background:var(--tint);border-color:var(--action);color:var(--action)}
+.path .result{background:color-mix(in srgb,var(--ink) 3%,transparent)}
+.path .result.active{background:var(--tint)}
+.node:not(:disabled):hover{color:var(--action);border-color:var(--action)}
+.review{font-size:13px;color:var(--dim);margin-top:16px;line-height:1.75}
+.review b{color:var(--ink);font-weight:600}
+.review p{margin:5px 0}
+details{border-top:1px solid var(--line);margin:14px 0 6px;font-size:13px}
+summary{cursor:pointer;font-weight:600;padding:13px 0;color:var(--ink)}
+.auditItem{display:grid;grid-template-columns:90px 1fr;align-items:start;gap:14px;padding:12px 0;border-top:1px solid var(--line);color:var(--dim);line-height:1.7}
+.auditItem button{color:var(--action);padding:3px;font-weight:620;justify-content:start}
+.auditItem b{color:var(--ink);font-weight:600}
+#info{font-size:12px;line-height:1.65;color:var(--dim)}
+@container(max-width:725px){nav button{font-size:13px;padding-inline:5px}nav .i{width:15px;height:15px}nav{gap:2px}}
+@container(max-width:634px){nav{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}nav button{font-size:13px}nav button:first-child{grid-column:span 2}#desk .tools button,#desk .b{font-size:12px;padding:6px 8px}#desk .ticket.crop{width:93%}.macbar{gap:11px}.flowHead strong{font-size:15px}#desk .smallmenu{width:min(100%,270px)}.schedule small{margin-left:3px}.monitor{gap:6px}}
+@container(max-width:480px){nav button{padding:0 3px;min-height:29px;font-size:12px;gap:4px}nav .i{display:none}#sim{padding:12px;min-height:340px;gap:12px}.macbar{font-size:11px;padding:0 12px}.macbar .hide,.hide{display:none}#desk .ticket.crop{width:96%}#desk .tools{gap:2px;padding:5px 6px;border-radius:13px}#desk .tools button,#desk .b{font-size:12px;padding:5px 7px;min-height:33px}#desk .tools button.icon{width:30px}.tools b.bar{margin:0 2px}#desk .bottom,#desk .top{padding:8px 10px}#desk .pad{padding:11px 12px}.ticket .size{font-size:11px!important}.monitor{flex-wrap:wrap;font-size:11px}.monitor .i{width:14px}.monitor button{padding:3px 1px}.monitor .stat{margin-left:auto}.flowHead{margin-bottom:10px}.flowHead span{font-size:11px}.tree{grid-template-columns:20% 7% 1fr}.path{grid-template-columns:44% 10% 46%}.node{font-size:12px;min-height:46px;padding:4px}.smallmenu button{min-height:31px}#desk .note{padding:16px 16px 16px 25%}.note aside{font-size:10px}.hrow .i{width:15px}.hrow>button{padding:0 3px}.hrow{gap:0}.histpreview .btns{gap:3px}#desk .histpreview .ticket{width:100%}#desk .group button{font-size:12px;padding-inline:7px}.auditItem{grid-template-columns:65px 1fr;gap:8px}.schedule{grid-template-columns:55px 10px 1fr;gap:9px}.schedule small{display:none}.station{font-size:6.5cqw}.time{font-size:5cqw}.editbox{font-size:14px}.review{font-size:12.5px}}
+@container(max-width:335px){#sim{padding:9px}.monitor .stat{display:none}#desk .tools button{font-size:11.5px}#desk .group button{padding-inline:5px}.hrow button:first-child .i{display:none}.flowHead span{max-width:41%;text-align:right}.bottom .key{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#desk .win.library{width:min(100%,618px)}
+#desk .library .history{min-height:238px;grid-template-columns:43% 57%}
+.hrow{gap:6px;padding:4px;border-radius:9px}
+.hrow:not(.active):hover{background:#eef3f8}
+#desk .library .hrow>button{border-radius:7px;min-height:39px;text-align:left;gap:10px}
+.hrow>button:first-child .i{width:20px;height:20px}
+.hrow>button:first-child span{display:block;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.hrow>button:first-child small{display:block;margin-top:3px;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.hrow .peek{width:32px;padding:0;flex:none;color:#395879}
+.hrow.active .peek{color:var(--blue)}
+#desk .library .histpreview{padding:12px;gap:8px;min-height:224px}
+#desk .histpreview .ticket{width:98%}
+#desk .library .hrow.active{background:#dfefff}
+#desk .pri{background:#0852b8}
+#desk .pri:hover{background:#073d86}
+#desk .macbar .b{width:auto;padding:1px 6px;min-height:23px;background:#e4f2ff;color:#064789;font-size:12px}
+#desk .morelink{color:#1356a7}
+#desk .tools button:disabled{opacity:.46}
+#desk .library .warn{text-align:center}
+#desk .ticket .word.on{background:#c2deff;color:#104f92;outline:2px solid #1d68ba}
+#desk .btns{justify-content:center}
+#desk .tools .icon{min-width:28px}
+@container(max-width:500px){#desk .library .history{grid-template-columns:42% 58%}
+#desk .library .hrow>button{padding:3px;gap:2px}
+.hrow>button:first-child .i,.macbar>span:nth-child(3),.macbar>span:nth-child(4){display:none}
+.hrow .peek{width:26px}.hrow{gap:1px;padding:3px}.hrows{padding:4px}
+#desk .library .histpreview{padding:6px}.monitor>.stat{display:inline}
+#desk .bottom small{font-size:11px}.library .bottom{gap:2px}
+#desk .tools,.btns{flex-wrap:wrap}}
+</style></head>
+<body><main id="root">
+<nav id="nav" aria-label="切换操作场景"></nav>
+<section id="desk" aria-label="拾屏模拟窗口">
+<svg class="sky" viewBox="0 0 730 435" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sky" x1="0" x2=".7" y1="0" y2="1"><stop stop-color="#89c5ef"/><stop offset=".55" stop-color="#d6ecf6"/><stop offset="1" stop-color="#8ebadc"/></linearGradient><linearGradient id="sea" x2=".9" y2=".85"><stop stop-color="#6db3da"/><stop offset="1" stop-color="#3766a2"/></linearGradient><linearGradient id="front" x2=".8" y2=".8"><stop stop-color="#316d9c"/><stop offset="1" stop-color="#123c70"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0h730v435H0z"/><circle cx="572" cy="110" r="56" fill="#fff4cb" opacity=".76"/>
+<path fill="#98c4e2" d="M0 190L90 151 138 162 240 111 370 163 410 145 500 182 730 106V434H0Z"/>
+<path fill="url(#sea)" d="M0 135C185 147 231 259 397 239S614 152 730 173V435H0Z"/>
+<path fill="#5c91bf" d="M0 323C208 213 391 394 730 197V435H0Z"/>
+<path fill="url(#front)" d="M0 238C242 280 225 397 730 285V435H0Z"/><path fill="#164a80" opacity=".85" d="M0 435V392C233 311 333 461 730 322V435Z"/>
+</svg>
+<div id="bar" class="macbar"></div>
+<div id="sim" tabindex="-1"></div>
+</section>
+<div id="monitor" class="monitor" aria-live="polite"></div>
+<section id="steps"></section>
+<div class="review" id="why"></div>
+<details id="all"><summary>查看所有场景的设计取舍</summary><div id="audit"></div></details>
+<div id="info">交互原型使用模拟内容。复制、粘贴、保存和权限开关都只在图内生效。</div>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id), sim=$('sim');
+const glyph={
+eye:'M2 12C6 3 18 3 22 12 18 21 6 21 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0',
+scan:'M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M8 8h8m-4 0v8m-2 0h4',
+cap:'M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5M9 9l8 4-4 1-1 4z',
+pen:'M4 20l1-5L17 3a2 2 0 0 1 3 3L8 19zM14 6l4 4',
+copy:'M8 8h12v13H8zM4 16V3h12',
+long:'M5 3h14v18H5zM12 6v12m-3-9 3-3 3 3m-6 6 3 3 3-3',
+pin:'M4 20l6-6M14 3l7 7M8 8l7-4 5 5-4 7v4L4 8z',
+color:'M9 12l-6 6v3h3l7-7m-5-5 7 7m-5-5 7-7a2.8 2.8 0 0 1 4 4l-7 7M5 16h5',
+hist:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
+json:'M9 4H7v5q0 3-4 3 4 0 4 3v5h2m6 0h2v-5q0-3 4-3-4 0-4-3V4h-2',
+set:'M3 7h5m4 0h9M3 17h9m4 0h5M8 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0m4 10a2 2 0 1 0 4 0 2 2 0 0 0-4 0',
+menu:'M3 5h18M3 12h18M3 19h18',restart:'M4 12a8 8 0 1 0 2-5L4 9M4 4v5h5',
+save:'M4 14v6h16v-6M12 3v12m-4-4 4 4 4-4',ok:'M5 12l4 4L19 6',x:'M6 6l12 12M6 18 18 6',
+back:'M14 6l-6 6 6 6',arrow:'M4 19 20 4M8 4h12v12',wifi:'M2 8q10-8 20 0M5 12q7-6 14 0M9 16q3-3 6 0M12 19h.01',
+more:'M4 12h.1M12 12h.1M20 12h.1',text:'M5 7V4h14v3M12 4v16M9 20h6',lock:'M5 10h14v11H5zM8 10V6a4 4 0 1 1 8 0v4m-4 4v3',
+undo:'M9 4 3 10l6 6M3 10h12q6 0 6 6v3',image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
+star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',bin:'M4 6h16m-10-3h4m4 3-1 15H7L6 6m4 4v7m4-7v7',cursor:'M8 3h2l2 2 2-2h2M12 5v14m-4 2h2l2-2 2 2h2M5 8h3m8 0h3v8h-3m-8 0H5z',
+board:'M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h4',up:'M12 20V4l-7 7m7-7 7 7',down:'M12 4v16l-7-7m7 7 7-7',box:'M4 5h16v14H4z'
+}
+const icon=(name)=>name?`<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='more'?3.4:1.8}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${glyph[name]}"/></svg>`:''
+const esc=v=>String(v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+function B(id,text,ic='',cl='',key='',disabled=false){
+return `<button type="button" data-act="${id}" class="b ${cl}" ${disabled?'disabled':''}>${icon(ic)}${text}${key?`<span class="key">${key}</span>`:''}</button>`}
+const I=(id,ic,title)=>`<button type="button" class="icon" data-act="${id}" title="${title}" aria-label="${title}">${icon(ic)}</button>`
+const bar='<b class="bar"></b>', tools=body=>`<div class="tools">${body}</div>`,tip=t=>`<div class="floattip">${t}</div>`
+const msg=t=>`<div class="floatmsg" role="status">${t}</div>`
+const win=(title,body,cls='')=>`<div class="win ${cls}"><div class="title"><span class="lights"><i></i><i></i><i></i></span>${title}<span></span></div>${body}</div>`
+const modes=[
+['截图识字','scan','框选区域',[['复制文字','回到原应用','fast','fast'],['编辑文字','复制并关闭','edit','editDone'],['在图上选字','复制选中','pick','picked']],'工具栏识字会留在画布，校对前已经复制过一遍。','直接复制后退出普通选区。先编辑只写一次。只要车次就点「选字」，选好再复制。','识别中若剪贴板改变，保留新内容。未复制的结果可以从菜单重新打开。'],
+['标注保存','pen','截图画布',[['画箭头','复制图片','arrow','imgDone'],['输入标注','提交并复制','caption','captionDone'],['保存 PNG','继续编辑','save','saved']],'输入标注后，要先确认，再复制图片。快速保存还要找「更多操作」。','文字标注中按 ⌘↩ 即可提交并复制。⌘S 选位置，⇧⌘S 快速保存，保存后可以接着标注。','带标注或长图时，提字或取消会收起画布，点菜单栏的「继续编辑截图」可恢复。'],
+['长截图','long','滚动采集',[['复制长图','回到原应用','longCopy','longCopy'],['编辑长图','标注后复制','longEdit','markedLong'],['暂停拼接','继续采集','pause','resume']],'原来的「完成」总是进入长图编辑器，想直接复制还要再操作。','手动滚动或选择自动方向，采集完成后直接复制，想标注才进编辑器。','自动滚动遇到回退或失焦时先停下。手动补帧和方向锁定保留，采集时不要拦截原应用的回车。'],
+['贴图','pin','桌面贴图',[['复制文字','保留贴图','pinCopy','pinCopy'],['编辑文字','复制并关闭','pinEdit','pinDone'],['锁定穿透','旁边解锁','lock','unlock']],'识字藏在右键菜单中，普通尺寸的贴图也要先找菜单。','常规贴图的悬浮工具栏直接复制文字，右键可先编辑。复制、缩放和锁定都保留贴图。','小贴图沿用紧凑菜单。按住 ⌥ 拖出仍使用原图，锁定后保留独立解锁按钮。'],
+['取色','color','像素取色',[['选色值','回原应用','colorCopy','colorCopy'],['切换 RGB','复制 RGB','rgb','rgbCopy'],['选区内取色','复制后退出','inColor','inColorDone']],'独立取色本来就只要点一次。已有截图时还需要继续标注。','复制色值结束临时任务。画笔改色只改变样式。原型以色块模拟取色。','取消取色才回到原选区。独立取色按 Esc 直接退出。'],
+['历史','hist','历史列表',[['单击记录','复制并关闭','historyCopy','historyCopy'],['点眼睛或按 ↓','编辑副本','lockSecond','historyEdit'],['模拟识字失败','原位重试','fail','extract']],'鼠标斜穿列表时会切换目标，操作右侧按钮可能处理另一条记录。','单击行主体直接复制。点眼睛或按 ↑ ↓ 锁定预览，鼠标移过其他行不会改变目标。','识字失败保留列表和搜索位置。只在成功后结束。试试切到第二条再返回，原文不会被改写。'],
+['JSON','json','JSON 草稿',[['压缩','复制压缩结果','compact','compactDone'],['格式化','复制当前内容','pretty','prettyDone'],['输入有误','原位修正','bad','repair']],'压缩之后点醒目的「格式化并复制」，刚刚压缩的内容又被展开了。','压缩和格式化改变当前草稿。复制按钮只取眼前内容，⌘↩ 复制并关闭。','原生编辑器保留大数字和原始转义。此处只用内置示例演示两种布局，不处理真实业务数据。'],
+['设置','set','偏好设置',[['历史与隐私','暂停记录','privacy','stop'],['剪贴板选项','文件路径','extras','file'],['清理历史','默认保留收藏','clear','cancelClear']],'记录范围、保留规则和各类权限容易混淆。关闭记录也不等于清空历史。','保留两页设置。普通开关即时生效，外部记录和智能粘贴仍单独授权。只在可能删除数据时确认。','本页只模拟开关和清理确认。不会申请授权、读取偏好或清理真实数据。'],
+['菜单栏','menu','菜单栏',[['区域截图','编辑文字','capture','captureEdit'],['框选识字','松手即复制','boxOCR','fast'],['按住 ⌥ 松手','先校对再复制','boxEdit','editDone']],'从菜单栏单独框选识字时，之前只能先复制再编辑。','保留 ⇧⌘2 截图和 ⇧⌘1 历史。框选识字时松手复制，按住 ⌥ 松手改为先编辑。','保留重复上次区域、屏幕取色、贴图、JSON 和设置入口。图中省略了语言、退出等系统操作。']
+]
+const raw='杭州东  08:16  →  上海虹桥  09:08\nG7302  ·  05车  08A座'
+const data=[['image','上海行程单',raw],['text','出行提醒','提前  20 分钟到站，\n记得带身份证。'],['json','行程.json','{"train":"G7302","seat":"08A"}'],['text','地址','上海市 闵行区 虹桥路']]
+const compact='{"train":"G7302","seat":"08A"}',pretty='{\n  "train": "G7302",\n  "seat": "08A"\n}'
+const colors=[['#174579','23, 69, 121','212, 68%, 28%'],['#1574D4','21, 116, 212','210, 82%, 46%'],['#087F91','8, 127, 145','188, 90%, 30%'],['#7560AC','117, 96, 172','257, 31%, 53%'],['#B75440','183, 84, 64','10, 48%, 48%']]
+let saved='', failed=false, pendingEdit='', pickFrom='shot';
+let topic=5,stage,clip,count,note,writing,original,source,marks,choice,idx,removed,starred,zoom,locked,pasted,format,col,sw,paused,progress,search,line,sub,results,flag,inside,mask,ticketText,err,saveDir,longPic,highlight
+function reset(i=topic){
+saved='';failed=false;pendingEdit='';pickFrom='shot';topic=i;stage=['shot','mark','long','pin','color','history','json','settings','menu'][i]
+clip='原内容';count=0;note='';writing=original=compact;source='shot';marks=[];choice=new Set();idx=0;removed=-1;starred=false;zoom=100;locked=pasted=paused=inside=mask=longPic=saveDir=false
+format=0;col=1;sw={copies:true,external:true,shots:true};progress=1760;search='';sub=0;line=-1;flag=false;ticketText='';highlight='';err=''
+}
+function ticket(crop=true, selecting=false){
+const word=t=>selecting?`<button data-act="word:${t}" class="word ${choice.has(t)?'on':''}" aria-pressed="${choice.has(t)}">${t}</button>`:t
+return `<div class="ticket ${crop?'crop':''}">${crop?'<span class="size tag">'+(longPic?'960 × '+progress:'864 × 390')+'</span>'+[[0,0],[50,0],[100,0],[0,50],[100,50],[0,100],[50,100],[100,100]].map(p=>'<i class="handle" style="left:'+p[0]+'%;top:'+p[1]+'%"></i>').join(''):''}
+<div class="ticket-inner">
+<svg class="scenery" viewBox="0 0 520 240" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="paper" x1=".3" y1=".35" x2="1" y2="1"><stop stop-color="#fcfeff"/><stop offset="1" stop-color="#c9e8fc"/></linearGradient></defs><rect width="520" height="240" fill="url(#paper)"/>
+<path fill="#bfdef5" d="M202 240q100-32 156-20t162-63v83z"/>
+<g fill="#94c1e7"><path d="M315 235v-24h9v-8h7v14h7v-25h16v19h11v-8h11v24h5v-19h7v-11h8v26h11v-28h13v34h7v-57l16 7v47h8v-38l15-7v39h7v-19h15v25h9v-32h14v19h9v27H315z"/>
+<path d="M413 232l10-42 1-30 2-26 2 26 1 30 9 42h-4l-8-30-9 30zM477 223l3-55 5-8 6 6 2 58z"/>
+<circle cx="426" cy="165" r="5"/><circle cx="426" cy="191" r="10"/></g>
+<path fill="none" stroke="#fcfeff" stroke-width="2.5" d="M230 229q123-17 182-2t130-23M231 234q124-17 182-2t130-23"/>
+</svg><div class="brand"><span><svg viewBox="0 0 36 21" aria-hidden="true"><path fill="currentColor" d="M2 2h14q6 0 12 5l6 6c2 3 1 5-4 5H1l3-4h19q4 0 4-2l-4-3H12l3-3H0zM2 8h9l-3 3H0Z"/></svg>高铁行程单</span><span class="serial">DEMO &nbsp; 07302</span></div>
+<div class="tline"><div><div class="station">${word('杭州东')}</div><div class="time">${word('08:16')}</div></div>
+<div class="via">${word('G7302')}<svg viewBox="0 0 118 10" fill="none" stroke="#2e78c9" stroke-width="1.6"><path d="M2 8h113l-9-6"/><circle fill="#2e78c9" cx="4" cy="8" r="2"/></svg><i>52 分钟</i></div>
+<div><div class="station">${word('上海虹桥')}</div><div class="time">${word('09:08')}</div></div></div>
+<div class="meta"><span><small>出行日期</small>09 月 16 日</span><span><small>车厢</small>${word('05车')}</span><span><small>座位</small>${word('08A座')}</span></div></div>
+${marks.includes('arrow')?'<svg viewBox="0 0 520 240" class="smark" preserveAspectRatio="none"><path d="M146 44L222 69" stroke="#eb4938" stroke-width="4" stroke-linecap="round"/><path d="M234 73l-19-15 0 15z" fill="#eb4938"/></svg>':''}
+${marks.includes('box')?'<svg viewBox="0 0 520 240" class="smark" preserveAspectRatio="none"><rect x="202" y="59" width="116" height="68" fill="none" stroke="#ec4927" stroke-width="3" rx="6"/></svg>':''}
+${ticketText?'<span class="sticker">'+esc(ticketText)+'</span>':''}</div>`
+}
+
+const parts=['杭州东','08:16','G7302','上海虹桥','09:08','05车','08A座']
+const selection=()=>parts.filter(x=>choice.has(x)).join('\n')
+const buttons=(...items)=>'<div class="btns">'+items.join('')+'</div>'
+function editText(v,from){writing=original=v;source=from;stage='edit';err=''}
+function write(v){clip=v;count++;note='已复制';pasted=false}
+function keep(){if(marks.length||ticketText||longPic)saved='mark'}
+function done(v,from=stage){write(v);if(from==='pin'){stage='pin';return}
+if(['mark','shot','pick','color'].includes(from)&&!v.startsWith('图片 ·')&&!v.startsWith('长图 ·'))keep()
+stage='end'}
+function goBack(){note='';err=''
+if(stage==='pick')stage=pickFrom
+else if(stage==='edit'||stage==='historyJSON')stage=source
+else if(stage==='caption'){ticketText=results;stage='mark'}else if(stage==='save'){flag=false;stage=highlight||'shot'}
+else if(stage==='clear'||stage==='extras')stage='settings'
+else if(stage==='color'&&inside)stage=source==='mark'?'mark':'shot'
+else if(stage==='more')stage=source
+else if(stage==='end'||stage==='out')reset()
+else {if(stage==='shot'||stage==='mark')keep();stage='out'}}
+function group(names,active,prefix){return '<div class="group">'+names.map((name,i)=>B(prefix+i,name,'',active===i?'on':'')).join('')+'</div>'}
+const bottom=(l,r)=>'<div class="bottom">'+l+r+'</div>'
+function editWindow(){
+const j=stage!=='edit'
+const backLabel=stage==='json'?'取消':source==='history'?'返回历史':source==='pick'?'返回选字':source==='pin'?'返回贴图':'返回选区'
+return win(j?'编辑 JSON':source==='history'?'编辑副本':'编辑文字',`<div class="pad"><textarea spellcheck="false" id="draft" class="editbox ${j?'fmt':''}" aria-label="编辑内容">${esc(writing)}</textarea>
+${err?'<div class="warn">'+err+'</div>':''}
+<div class="flex" style="margin-top:8px">${j?buttons(B('compact','压缩'),B('pretty','格式化')):buttons(B('join','合并换行'),B('trim','整理空格'),B('original','恢复原文','','','',writing===original))}
+<small>${source==='history'?'不修改原记录':'草稿仅保留到退出'}</small></div></div>`+bottom(B('back',backLabel,'back'),'<small class="hide">⌘C 复制选中内容</small>'+B('commit','复制并关闭','','pri','⌘↩',!writing)),'wtext')
+}
+function swRow(id,name,off=false){return `<div class="row"><span>${name}</span><button class="switch ${sw[id]?'on':''}" role="switch" aria-label="${name}" aria-checked="${!!sw[id]}" data-act="toggle:${id}" ${off?'disabled':''}><i></i></button></div>`}
+function prefs(){
+if(stage==='clear')return win('清理历史','<div class="pad">默认保留收藏。清理后无法撤销。'+swRow('all','同时删除收藏')+'</div>'+bottom(B('cancelClear','取消'),B('erase',sw.all?'清空全部历史':'清除未收藏','','danger')))
+if(stage==='extras')return win('剪贴板选项','<div class="pad">'+swRow('file','记录文件路径')+swRow('rapid','快速连续复制')+'<p class="small">只记录路径，不保存文件内容。排除应用仍按原设置生效。</p></div>'+bottom('<small>模拟设置</small>',B('back','完成','','pri')))
+const html=sub?swRow('shots','截图')+swRow('copies','拾屏内复制的内容')+swRow('external','其他应用的剪贴板',!sw.copies)+(sw.copies&&sw.external?B('extras','剪贴板选项…','','soft'):'')+' '+B('stop',sw.stop?'恢复记录':'暂停记录')+swRow('paste','智能粘贴（需授权）'):swRow('login','登录时启动')+swRow('quick','框选后松手即复制')+'<div class="row">区域截图 <b>⇧⌘2</b></div><div class="row">历史 <b>⇧⌘1</b></div>'
+return win('拾屏设置',`<div class="pad">${group(['通用与快捷键','历史与隐私'],sub,'sub:')}${html}</div>`+bottom(sub?B('clear','清理历史…','','red'):'<small>快捷键示例</small>',B('back','完成','','pri')))
+}
+function eye(n,name){return '<button data-act="inspect:'+n+'" aria-pressed="'+(idx===n)+'" title="预览 '+esc(name)+'" aria-label="预览 '+esc(name)+'" class="peek">'+icon('eye')+'</button>'}
+function hist(){
+const rows=data.map((r,i)=>[...r,i]).filter(r=>r[3]!==removed&&r.join(' ').toLowerCase().includes(search.toLowerCase()))
+if(!rows.some(r=>r[3]===idx)&&rows.length)idx=rows[0][3]
+const current=data[idx]
+return win('历史',`<div style="padding:9px 11px"><input id="search" class="inp" style="width:100%" type="search" placeholder="搜索截图和剪贴板" aria-label="搜索" value="${esc(search)}"></div><div class="history"><div class="hrows">${rows.map(([ic,name,text,n])=>`<div class="hrow ${idx===n?'active':''}">${B('use:'+n,'<span>'+name+'<small>'+['截图 · 08:02','文字 · 07:58','JSON · 07:45','文字 · 昨天'][n]+'</small></span>',ic)}${eye(n,name)}</div>`).join('')||'<small>没有匹配结果</small>'}</div><div class="histpreview">${!rows.length?'':('<small>正在预览 · '+esc(current[1])+'</small>')+(idx===0?ticket(false):'<div class="pasted">'+esc(current[2])+'</div>')+(failed&&idx===0?'<div class="warn">未识别到文字，原图已保留</div>':'')+buttons(B('review',idx===0?'编辑文字':'编辑副本','','soft'),idx===0?B('extract',failed?'重新识别':'复制文字','','pri'):'',idx===0?I('pin','pin','直接贴图'):'',I('remove','bin','移除当前记录'))}</div></div>`+bottom(removed>=0?'<small>已从历史移除</small>'+B('restore','撤销','undo','soft'):'<small>单击复制　·　眼睛或 ↑ ↓ 预览</small>',B('back','关闭')),'library')
+}
+function swatch(n){
+return ['','rgb(','hsl('][format]+colors[n][format]+(format?')':'')
+}
+function screen(){
+let back=B('back','返回','back'),status=note?msg(icon('ok')+esc(note)):''
+if(stage==='shot'||stage==='mark'||stage==='more'||stage==='caption'){
+let mark=stage==='mark'
+let row=mark?I('capture','back','收起标注工具')+I('box','box','矩形')+I('arrow','arrow','箭头')+I('caption','text','文字标注')+I('undo','undo','撤销标注')+bar+I('save','save','保存 PNG')+I('pin','pin','贴图'):B('mark','标注','pen')+I('quickArrow','arrow','箭头标注')+I('long','long','滚动截图')+I('pin','pin','贴图')+I('save','save','保存 PNG')+I('more','more','更多操作')+I('back','x','取消截图')
+if(stage==='more')return ticket()+tools(back+B('inColor','屏幕取色','color')+B('quick','快速保存','save')+B('json','JSON','json'))
+if(stage==='caption')return ticket()+tools(`<input id="cap" class="inp" style="width:148px" value="${esc(ticketText)}" placeholder="输入标注文字" maxlength="25">`+B('captionSet','确认')+B('captionDone','复制图片','','pri','⌘↩'))
+let copy=B('pick','选字','cursor')+B('edit','编辑文字')+B('fast','复制文字','scan')+B('imgDone','复制图片','copy','pri')
+return ticket()+tools(row+bar+copy)+(status||tip(mark?'点矩形或箭头试标注，⌘S 另存，⇧⌘S 快速保存':'试试「编辑文字」改车次，或直接点「复制文字」'))
+}
+if(stage==='pick')return ticket(true,true)+tools(B('back','返回选区','back')+B('editPicked','编辑文字','pen','','',!choice.size)+B('picked','复制选中','copy','pri','',!choice.size))+tip('先点文字，再复制。原型用文字块模拟行选择。')
+if(stage==='edit'||stage==='historyJSON'||stage==='json')return editWindow()+(status||'')
+if(stage==='end'||stage==='out'){
+const copied=stage==='end'
+let content=win('备忘录',`<div class="note"><aside>行程安排</aside><h2>上海出差</h2><div class="stub"></div><div>明早出发，车票信息如下。</div>${pasted?(clip.includes('图片 ·')||clip.startsWith('长图 ·')?ticket(false):'<div class="pasted">'+esc(clip)+'</div>'):'<div class="cursor"></div>'}</div>`+bottom('<small>已回到原应用</small>',buttons(B('reset','重新体验','restart'),copied&&!pasted?B('paste','模拟粘贴','','pri','⌘V'):'')))
+return content+msg(icon('ok')+(saved?'标注已临时收起　':'')+(copied?(pasted?'已模拟粘贴，系统剪贴板未改变':'已复制，可以粘贴'):(esc(note)||'已返回，剪贴板未改变')))
+}
+if(stage==='pin')return `<div style="width:${zoom*0.81}%;display:flex;justify-content:center">${ticket(false)}</div>`+tools(locked?B('unlock','解锁贴图','lock'):B('smaller','−')+B('size',zoom+'%')+B('larger','＋')+bar+B('pinCopy','复制文字','scan')+I('pinEdit','pen','编辑文字')+I('imgPin','copy','复制图片')+I('lock','lock','锁定并穿透')+I('back','x','关闭贴图'))+(status||tip(locked?'穿透已开启，解锁后可再次操作':'复制不关闭贴图，原生版右键可编辑文字'))
+if(stage==='save')return win('保存 PNG','<div class="pad"><div class="row">文件名 <b>上海行程单.png</b></div><div class="row">位置 <b>桌面</b></div></div>'+bottom(B('back','取消'),B('saved',flag?'使用此文件夹':'保存','','pri')))
+if(stage==='long'){
+const times=[['08:16','杭州东','出发'],['09:08','上海虹桥','抵达'],['10:30','项目讨论','会议室 A'],['12:00','工作午餐','园区食堂'],['14:30','方案评审','会议室 B'],['17:00','返程准备','虹桥站']]
+const start=Math.floor((progress-1760)/360)%3
+return `<div class="scrollbox">${times.slice(start,start+4).map(r=>`<div class="schedule"><b>${r[0]}</b><i></i><div>${r[1]} <small>${r[2]}</small></div></div>`).join('')}</div>`+tools('<b style="padding:0 6px;font-size:12px">960 × '+progress+'</b>'+B('extend','再滚一段','down','','',paused)+B(paused?'resume':'pause',paused?'继续':'暂停')+bar+I('back','x','取消截图')+B('longEdit','编辑长图')+B('longCopy','复制长图','copy','pri'))+tip(paused?'已暂停，当前长图仍可复制':'演示采集中途，已拼接部分可直接复制')
+}
+if(stage==='color')return win('屏幕取色',`<div class="pad"><div class="palette">${colors.map((c,i)=>`<button style="background:${c[0]}" data-act="color:${i}" class="${col===i?'on':''}" aria-label="复制色值 ${c[0]}">${col===i?icon('color'):''}</button>`).join('')}</div><div class="flex" style="margin-top:14px">${group(['HEX','RGB','HSL'],format,'fmt:')}<b>${swatch(col)}</b></div></div>`+bottom(back,B('colorCopy','复制色值','copy','pri')))+tip('点色块直接复制，← → 切换示例颜色')
+if(stage==='history')return hist()
+if(stage==='menu')return `<div class="win smallmenu">${B('capture','区域截图','cap','','⇧⌘2')+B('long','滚动截图','long')+B('pin','贴图','pin')+B('history','历史','hist','','⇧⌘1')+'<div class="line"></div>'+B('boxOCR','框选识字','scan')+B('color','屏幕取色','color')+B('json','格式化 JSON','json')+'<div class="line"></div>'+B('settings','设置…','set')}</div>`
+if(stage==='boxOCR')return ticket()+tools(B('back','取消')+B('boxEdit','先编辑','','','⌥')+B('fast','松手复制','','pri'))+tip('原生版框选后松手即复制，按住 ⌥ 松手先编辑')
+if(stage==='conflict')return ticket()+msg('剪贴板已更新，未复制识字结果。'+B('edit','查看与编辑'))
+return prefs()+status
+}
+
+function render(){
+const [name,ic,origin,route,old,better,edge]=modes[topic]
+$('nav').innerHTML=[5,0,1,2,3,4,6,7,8].map(i=>{const m=modes[i];return `<button aria-pressed="${topic===i}" data-act="nav:${i}">${icon(m[1])}${m[0]}</button>`}).join('')
+$('bar').innerHTML=`<b>${['out','end'].includes(stage)?'备忘录':'拾屏'}</b><span>文件</span><span>编辑</span><span>显示</span><span class="r"></span>${(saved?B('recover','继续编辑截图','cap'):I('menu','cap','打开菜单栏'))}<div class="right">${icon('wifi')}<span class="hide">9月16日</span>08:02</div>`
+sim.classList.toggle('dimming',['shot','more','mark','caption','pick','conflict','boxOCR'].includes(stage))
+sim.innerHTML=screen()
+$('monitor').innerHTML=icon('board')+'<div class="grow">模拟剪贴板　<output>'+esc(clip.replaceAll('\n',' '))+'</output></div><span class="stat">写入 '+count+' 次</span>'+(stage==='history'&&idx===0&&sim.querySelector('[data-act="extract"]')?B('fail','模拟失败'):['shot','mark'].includes(stage)?B('conflict','模拟冲突'):'')+B('reset','重置','restart')
+const arrow='<svg viewBox="0 0 60 20" preserveAspectRatio="none" aria-hidden="true"><path d="M5 10H54m-6-4 6 4-6 4" fill="none" stroke="currentColor" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>'
+$('steps').innerHTML=`<div class="flowHead"><strong>${name}的操作路径</strong><span>点节点可跳到对应状态</span></div>
+<div class="tree"><button class="node" data-act="reset">${origin}</button><svg class="branch" viewBox="0 0 60 142" preserveAspectRatio="none" aria-hidden="true"><path d="M0 71H60M23 71V28Q23 19 32 19H60M23 71V114Q23 123 32 123H60"/></svg>
+<div class="lanes">${route.map(([a,b,c,d],i)=>`<div class="path ${i===line?'active':''}"><button class="node" data-act="jump:${i}:0">${a}</button>${arrow}<button class="node result" data-act="jump:${i}:1">${b}</button></div>`).join('')}</div></div>`
+$('why').innerHTML='<p><b>问题　　</b>'+old+'</p><p><b>规则　　</b>'+better+'</p><p><b>边界　　</b>'+edge+'</p>'
+if($('draft'))$('draft').focus({preventScroll:true});else if($('cap'))$('cap').focus({preventScroll:true})
+}
+function action(id,jump=false){
+const [a,n,k]=id.split(':'),i=Number(n)
+if(a==='jump'){
+reset()
+line=i
+const [, ,first,last]=modes[topic][3][i]
+action(first,true)
+if(k==='1'&&last!==first)action(last,true)
+line=i;render();return
+}
+if(!jump)line=modes[topic][3].findIndex(x=>x.slice(2).includes(a))
+const prev=stage
+note=''
+switch(a){
+case 'nav':reset(i);break
+case 'reset':reset();break
+case 'back':goBack();break
+case 'recover':stage=saved;saved='';note='已恢复编辑，不改剪贴板';break
+case 'lockSecond':idx=1;failed=false;break
+case 'fail':idx=0;failed=true;break
+case 'capture':stage='shot';break
+case 'quickArrow':stage='mark';if(!marks.includes('arrow'))marks.push('arrow');break
+case 'caption':results=ticketText;stage='caption';break
+case 'save':highlight=prev;stage='save';break
+case 'menu':case 'pin':case 'mark':case 'boxOCR':case 'clear':case 'extras':case 'settings':case 'history':case 'long':stage=a;break
+case 'more':source=stage;stage='more';break
+case 'fast':case 'editDone':case 'imgDone':case 'pinCopy':case 'pinDone':case 'historyDone':case 'historyCopy':case 'markedLong':case 'longCopy':case 'captionDone':case 'compactDone':case 'prettyDone':{
+if(a==='captionDone'&&!ticketText)ticketText='提前到站'
+let value=a==='fast'||a==='pinCopy'?raw:a==='historyCopy'?data[1][2]:a==='longCopy'||a==='markedLong'||(longPic&&a==='imgDone')?'长图 · 960 × '+progress:a==='imgDone'||a==='captionDone'?'图片 · 上海行程单'+(ticketText||marks.length?'（含标注）':''):writing
+if(jump&&a==='historyDone')value=writing.replace('  ',' ')
+if(jump&&a==='editDone')value=writing.replace('\n',' ')
+done(value,stage==='edit'?source:stage);break}
+case 'pinEdit':editText(raw,'pin');break
+case 'boxEdit':case 'captureEdit':case 'edit':editText(raw,prev==='mark'?'mark':'shot');break
+case 'pick':pickFrom=stage;choice=new Set(jump?['G7302']:[]);stage='pick';break
+case 'word':{let t=id.substring(5);choice.has(t)?choice.delete(t):choice.add(t);break}
+case 'picked':if(choice.size)done(selection(),pickFrom);break
+case 'editPicked':editText(selection(),'pick');break
+case 'join':writing=writing.replace(/\s*\n\s*/g,' ');break
+case 'trim':writing=writing.trim().replace(/[ \t]+/g,' ');break
+case 'original':writing=original;break
+case 'commit':if(writing.length)done(writing,stage==='edit'||stage==='historyJSON'?source:stage);break
+case 'paste':pasted=true;break
+case 'arrow':case 'box':marks=marks.filter(m=>m!==a);marks.push(a);break
+case 'undo':if(ticketText)ticketText='';else marks.pop();break
+case 'captionSet':stage='mark';break
+case 'quick':highlight=source;flag=true;stage=saveDir?source:'save';if(saveDir)note='已快速保存到桌面';break
+case 'saved':if(flag)saveDir=true;flag=false;stage=highlight||'shot';note='已模拟保存，仍可继续标注';break
+case 'extend':progress+=360;break
+case 'pause':paused=true;break
+case 'resume':paused=false;progress+=360;break
+case 'longEdit':stage='mark';longPic=true;note='长图编辑 · 这里演示首屏标注';break
+case 'lock':locked=true;break
+case 'unlock':locked=false;break
+case 'smaller':zoom=Math.max(60,zoom-10);break
+case 'larger':zoom=Math.min(120,zoom+10);break
+case 'size':zoom=100;break
+case 'imgPin':write('图片 · 上海行程单');break
+case 'color':if(n===undefined){stage='color';inside=false;break}col=i;case 'inColorDone':case 'rgbCopy':case 'colorCopy':
+done(swatch(col));break
+case 'rgb':format=1;break
+case 'fmt':format=i;break
+case 'inColor':inside=true;stage='color';break
+case 'inspect':idx=i;failed=false;break
+case 'use':idx=i;done(idx===0?'图片 · 上海行程单':data[i][2]);break
+case 'extract':failed=false;done(raw);break
+case 'historyEdit':idx=1;case 'review':
+editText(data[idx][2],'history');if(idx===2)stage='historyJSON';break
+case 'remove':removed=idx;idx=data.findIndex((x,n)=>n!==removed);break
+case 'restore':idx=removed;removed=-1;break
+case 'json':stage='json';writing=original=compact;source='menu';break
+case 'compact':case 'pretty':try{writing=JSON.stringify(JSON.parse(writing),null,a==='pretty'?2:0);err=''}catch{err='JSON 格式有误，请检查引号、逗号和括号。'}break
+case 'bad':writing='{"train":"G7302",}';err='第 1 行末尾有多余的逗号。';break
+case 'repair':writing=pretty;err='';break
+case 'sub':sub=i;break
+case 'privacy':sub=1;break
+case 'stop':sw.stop=!sw.stop;break
+case 'toggle':sw[n]=!sw[n];if(n==='copies'&&!sw[n])sw.external=false;break
+case 'file':sw.file=true;break
+case 'cancelClear':stage='settings';sub=1;break
+case 'erase':stage='settings';sub=1;note=sw.all?'模拟清空全部':'模拟清除未收藏';sw.all=false;break
+case 'conflict':clip='刚复制的新内容';stage='conflict';break
+default:throw new Error('unknown control '+id)
+}
+if(!jump)render()
+}
+$('audit').innerHTML=modes.map(([label,ic,from,paths,was,now,bound],i)=>`<div class="auditItem">${B('nav:'+i,label,'')}<div>${was}<br><b>${now}</b><br>${bound}</div></div>`).join('')
+$('root').addEventListener('click',e=>{
+let el=e.target.closest('button[data-act]')
+if(!el||el.disabled)return
+const jump=el.closest('#steps')||el.closest('#audit')
+action(el.dataset.act)
+if(jump&&$('desk').getBoundingClientRect().top<0)$('nav').scrollIntoView({block:'start'})
+if(!['draft','cap','search'].includes(document.activeElement?.id))sim.focus({preventScroll:true})
+})
+sim.addEventListener('input',e=>{
+const el=e.target
+if(el.id==='draft'){writing=el.value;let b=sim.querySelector('[data-act="commit"]');if(b)b.disabled=!writing;let r=sim.querySelector('[data-act="original"]');if(r)r.disabled=writing===original;err='';sim.querySelector('.warn')?.remove()}
+if(el.id==='search'){failed=false;search=el.value;const p=el.selectionStart;render();$('search').focus({preventScroll:true});$('search').setSelectionRange(p,p)}
+if(el.id==='cap')ticketText=el.value
+})
+sim.addEventListener('keydown',e=>{
+if(e.isComposing||e.repeat)return
+const cmd=e.metaKey||e.ctrlKey
+let a=''
+if(e.key==='Escape'){if(search&&stage==='history'){search='';render();$('search').focus({preventScroll:true});return}a='back'}
+else if(e.key==='Enter'&&cmd&&$('draft'))a='commit'
+else if(e.key==='Enter'&&stage==='caption')a=cmd?'captionDone':'captionSet'
+else if(cmd&&e.key.toLowerCase()==='c'&&$('draft')){
+const t=$('draft'),v=writing.slice(t.selectionStart,t.selectionEnd);e.preventDefault();if(v){write(v);note='已复制选中文字';render()}return}
+else if(stage==='history'&&cmd&&e.key==='e'&&sim.querySelector('[data-act="review"]'))a='review'
+else if(stage==='history'&&['ArrowUp','ArrowDown'].includes(e.key)){
+const ids=[...sim.querySelectorAll('[data-act^="use:"]')].map(x=>Number(x.dataset.act.split(':')[1]))
+failed=false;if(ids.length)idx=ids[Math.max(0,Math.min(ids.length-1,ids.indexOf(idx)+(e.key==='ArrowUp'?-1:1)))];e.preventDefault();render();sim.focus({preventScroll:true});return}
+else if(e.target.tagName==='BUTTON')return
+else if(e.key==='Enter'&&stage==='history'&&sim.querySelector('[data-act^="use:"]'))a='use:'+idx
+else if(stage==='end'&&cmd&&e.key.toLowerCase()==='v')a='paste'
+else if(stage==='pick'&&e.key==='Enter')a='picked'
+else if(stage==='pick'&&cmd&&e.key.toLowerCase()==='c'){e.preventDefault();if(choice.size){write(selection());render()}return}
+else if(stage==='pick'&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const dir=e.key==='ArrowDown'?1:-1;let i=choice.size?Math.min(parts.length-1,Math.max(0,parts.indexOf([...choice].at(-1))+dir)):dir>0?0:parts.length-1;if(!e.shiftKey)choice.clear();choice.add(parts[i]);render();return}
+else if(['shot','mark'].includes(stage)){
+if(e.key==='Enter')a='imgDone'
+if(e.key.toLowerCase()==='o')a=e.shiftKey?'edit':'fast'
+if(cmd&&e.key.toLowerCase()==='c')a='imgDone'
+if(cmd&&e.key.toLowerCase()==='s'){source=stage;a=e.shiftKey?'quick':'save'}
+}
+else if(stage==='color'){if(e.key==='Enter')a='colorCopy';if(['ArrowLeft','ArrowRight'].includes(e.key)){col=(col+(e.key==='ArrowLeft'?4:1))%5;e.preventDefault();render();return}}
+if(a){e.preventDefault();action(a)}
+})
+reset(5);render()
+</script></body></html>

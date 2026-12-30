@@ -170,6 +170,10 @@ actor HistoryStore {
         if version == 2 { try db.reindex(assets: assets) }
         try db.execute("PRAGMA user_version=3")
       }
+      // Older indexes only stored a prefix. Only reuse text explicitly known to be complete.
+      try db.execute(
+        "CREATE TABLE IF NOT EXISTS complete_ocr(seq INTEGER PRIMARY KEY REFERENCES clips(seq) ON DELETE CASCADE)"
+      )
       if let assets {
         var live = Set<String>()
         try db.execute("SELECT asset FROM clips WHERE asset!=''") { live.insert(string($0, 0)) }
@@ -289,7 +293,8 @@ actor HistoryStore {
     try db.execute(
       """
       SELECT kind,created,updated,star,source,asset,payload,
-        CASE WHEN kind IN (1,2) THEN (SELECT body FROM clip_search WHERE rowid=c.seq) END,size,textLength
+        CASE WHEN kind IN (1,2) THEN (SELECT body FROM clip_search WHERE rowid=c.seq) END,size,textLength,
+        EXISTS(SELECT 1 FROM complete_ocr WHERE seq=c.seq)
       FROM clips c LEFT JOIN bodies USING(seq) WHERE id=?
       """, [.string(id)]
     ) { s in
@@ -308,7 +313,8 @@ actor HistoryStore {
       let recognized = string(s, 7)
       let clip = Clip(
         kind: kind, data: data, created: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
-        source: source.isEmpty ? nil : source, recognized: recognized.isEmpty ? nil : recognized)
+        source: source.isEmpty ? nil : source, recognized: recognized.isEmpty ? nil : recognized,
+        hasFullRecognition: sqlite3_column_int(s, 10) != 0)
       result = Entry(
         id: id, clip: clip, updated: Date(timeIntervalSince1970: sqlite3_column_double(s, 2)),
         star: sqlite3_column_int(s, 3) != 0)
@@ -489,6 +495,10 @@ actor HistoryStore {
       guard let seq else { return }
       let info = HistoryTextInfo(text, limited: true)
       try db.updateIndex(info, seq: seq)
+      try db.execute("DELETE FROM complete_ocr WHERE seq=?", [.number(seq)])
+      if !text.isEmpty && info.prefix.utf8.elementsEqual(text.utf8) {
+        try db.execute("INSERT INTO complete_ocr VALUES (?)", [.number(seq)])
+      }
       try enforceBudget(db, keeping: seq, evict: false)
     }
   }

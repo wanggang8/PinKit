@@ -25,13 +25,41 @@ actor TextRecognizer {
     return try await recognize(png: clip.data)
   }
 
+  struct Region: Decodable, Sendable {
+    let text: String
+    let rect: CGRect
+    func frame(in area: CGRect) -> CGRect {
+      CGRect(
+        x: area.minX + rect.minX * area.width, y: area.minY + rect.minY * area.height,
+        width: rect.width * area.width, height: rect.height * area.height)
+    }
+  }
+
+  func regions(_ image: CGImage, rect: CGRect) async throws -> [Region] {
+    try Task.checkCancellation()
+    guard let crop = image.cropping(to: rect) else { throw CaptureError.render }
+    let data = try await run(Renderer.encodePNG(crop), arguments: ["--regions"])
+    let result = try JSONDecoder().decode([Region].self, from: data)
+    guard !result.isEmpty else { throw UtilityError.noText }
+    return result
+  }
+
   private func recognize(png: Data) async throws -> String {
+    let data = try await run(png, arguments: [])
+    guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+      throw UtilityError.noText
+    }
+    return text
+  }
+
+  private func run(_ png: Data, arguments: [String]) async throws -> Data {
     guard let tool = Bundle.main.url(forAuxiliaryExecutable: "PinKitOCR") else {
       throw UtilityError.recognitionFailed
     }
     try Task.checkCancellation()
     let process = Process()
     process.executableURL = tool
+    process.arguments = arguments
     let input = Pipe()
     let output = Pipe()
     process.standardInput = input
@@ -62,10 +90,8 @@ actor TextRecognizer {
           NSLog("OCR process exited with status %d", process.terminationStatus)
           throw UtilityError.recognitionFailed
         }
-        guard let bytes, let text = String(data: bytes, encoding: .utf8), !text.isEmpty else {
-          throw UtilityError.noText
-        }
-        return text
+        guard let bytes else { throw UtilityError.noText }
+        return bytes
       },
       onCancel: {
         if process.isRunning { process.terminate() }

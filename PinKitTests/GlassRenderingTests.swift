@@ -113,7 +113,7 @@ final class GlassRenderingTests: XCTestCase {
     for (theme, name) in [(NSAppearance.Name.aqua, "Light"), (.darkAqua, "Dark")] {
       panel.appearance = NSAppearance(named: theme)
       let image = try await attach(panel, "Capture-" + name)
-      for label in ["矩形", "滚动截图", "识别选区文字并复制", "取消截图"] {
+      for label in ["矩形", "滚动截图", "复制文字 O", "取消截图"] {
         let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == label })
         let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: view)
         let ratio = try contrast(in: image, around: point)
@@ -342,7 +342,8 @@ extension GlassRenderingTests {
     let editor = TextToolPanel(tools: tools)
     let canvas = CapturePanel(frame: try testFrame(width: 820, height: 430))
     let bar = try XCTUnwrap(canvas.canvas.toolbar.controls as? CaptureBar)
-    let copy = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "复制" })
+    let copy = try XCTUnwrap(
+      bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "复制图片" })
     defer {
       editor.close()
       window.close()
@@ -390,10 +391,10 @@ extension GlassRenderingTests {
     XCTAssertTrue(englishLabels.contains("System"), "\(englishLabels)")
     XCTAssertFalse(englishLabels.contains("跟随系统"))
     XCTAssertEqual(window.title, "PinKit Settings")
-    XCTAssertEqual(editor.title, "Format JSON")
+    XCTAssertEqual(editor.title, "Edit JSON")
     XCTAssertTrue(pin.title.hasPrefix("Pin · "))
-    XCTAssertEqual(copy.title, "Copy")
-    XCTAssertEqual(copy.accessibilityLabel(), "Copy screenshot ⌘C")
+    XCTAssertEqual(copy.title, "Copy Image")
+    XCTAssertEqual(copy.accessibilityLabel(), "Copy Image ⌘C")
     XCTAssertEqual(settings.bindings, original)
     settings.historyVisible = true
     settings.history.policy.copies = true
@@ -422,8 +423,8 @@ extension GlassRenderingTests {
     XCTAssertTrue(editor.firstResponder === text)
     XCTAssertEqual(text.selectedRange(), NSRange(location: 1, length: 2))
     XCTAssertEqual(tools.content, "{bad")
-    XCTAssertEqual(editor.title, "格式化 JSON")
-    XCTAssertEqual(copy.title, "复制")
+    XCTAssertEqual(editor.title, "编辑 JSON")
+    XCTAssertEqual(copy.title, "复制图片")
     XCTAssertEqual(pin.clip, clip)
     XCTAssertEqual(board.writes, 0)
   }
@@ -436,7 +437,8 @@ extension GlassRenderingTests {
     let frame = try testFrame(width: 400, height: 2400)
     var accept = 0
     var cancel = 0
-    model.onDone = { accept += 1 }
+    model.onCopy = { accept += 1 }
+    model.onDone = { XCTFail("Return should copy the assembled capture") }
     model.onCancel = { cancel += 1 }
     model.show()
     defer {

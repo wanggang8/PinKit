@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+enum InteractionStyle {
+  static let primary = NSColor(srgbRed: 8 / 255, green: 82 / 255, blue: 184 / 255, alpha: 1)
+  static let pressed = NSColor(srgbRed: 0.03, green: 0.21, blue: 0.54, alpha: 1)
+  static let selection = NSColor.systemBlue.withAlphaComponent(0.16)
+  static let toolbarHeight: CGFloat = 34
+  static let panelInset: CGFloat = 16
+}
+
 extension NSAppearance {
   var darkControls: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
@@ -144,8 +152,7 @@ private struct PrimaryActionStyle: ButtonStyle {
       .frame(minHeight: 25)
       .background(
         Color(
-          red: 0.03, green: configuration.isPressed ? 0.21 : 0.32,
-          blue: configuration.isPressed ? 0.54 : 0.72),
+          nsColor: configuration.isPressed ? InteractionStyle.pressed : InteractionStyle.primary),
         in: Capsule()
       )
       .opacity(enabled ? 1 : 0.5)

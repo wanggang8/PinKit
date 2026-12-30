@@ -293,4 +293,41 @@ extension SmartPasteTests {
       XCTAssertEqual(board.writes, 0)
     }
   }
+
+  func testReplacingRecognitionWithSmartPasteCommitsOnceAfterClosing() async throws {
+    for copyOnly in [false, true] {
+      try await exercise { history, board, _ in
+        let paste = history.smartPaste
+        paste.enabled = true
+        let model = HistoryModel(history: history, pins: PinBoard(clipboard: history.clipboard))
+        defer { model.close() }
+        try await history.store.record(.text("new choice"))
+        try await history.store.record(sampleClip())
+        await model.load()
+        let text = try XCTUnwrap(model.results.last)
+        model.destination = await paste.prepare(for: source)
+        XCTAssertNotNil(model.destination)
+        var reply: CheckedContinuation<String, Never>?
+        var calls = [String]()
+        model.imageText = { _ in await withCheckedContinuation { reply = $0 } }
+        model.dismiss = { [weak model] in
+          calls.append("close")
+          model?.close()
+        }
+        paste.insert = { _, value in
+          calls.append(value)
+          XCTAssertEqual(board.text, value)
+          return .success
+        }
+        let old = model.submit(.recognize, on: model.current)
+        try await waitUntil { reply != nil }
+        await model.submit(.copy, on: text, copyOnly: copyOnly).value
+        reply?.resume(returning: "old choice")
+        await old.value
+        XCTAssertEqual(calls, copyOnly ? ["close"] : ["close", "new choice"])
+        XCTAssertEqual(board.text, "new choice")
+        XCTAssertEqual(board.writes, 1)
+      }
+    }
+  }
 }

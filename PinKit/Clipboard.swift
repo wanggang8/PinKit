@@ -13,6 +13,7 @@ struct Clip: Sendable, Equatable {
   var canRecord = true
   var source: String?
   var recognized: String?
+  var hasFullRecognition = false
   var indexableCapture = false
   static func text(_ string: String) -> Clip { Clip(kind: .text, data: Data(string.utf8)) }
   var text: String? { kind == .text ? String(data: data, encoding: .utf8) : nil }

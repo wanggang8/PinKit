@@ -138,6 +138,7 @@ struct HistoryView: View {
   @ObservedObject var model: HistoryModel
   @ObservedObject var history: HistoryService
   @FocusState private var search: Bool
+  @State private var hoveredID: String?
 
   var body: some View {
     let results = model.results
@@ -216,11 +217,6 @@ struct HistoryView: View {
               if let value { scroll.scrollTo(value) }
             }
           }.frame(width: 322)
-            .onGeometryChange(for: CGRect.self) {
-              $0.frame(in: .named("historyPanel"))
-            } action: {
-              model.listFrame = $0
-            }
             .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
           Divider()
           if let row = model.current {
@@ -237,6 +233,22 @@ struct HistoryView: View {
                 Text(tr(row.kind == .capture ? "截图 · %@" : "图片 · %@", tr("%@ 像素", row.dimensions)))
                   .font(.caption).foregroundStyle(Color.supportingText).fixedSize(
                     horizontal: false, vertical: true)
+              }
+              if !row.unavailable && row.kind != .files {
+                HStack {
+                  if model.reviewing {
+                    ProgressView().controlSize(.small)
+                    Text(row.kind.isImage ? tr("正在识字…") : tr("正在读取…")).font(.callout)
+                    Button(tr("取消")) { model.cancelReview() }
+                  } else {
+                    Button(row.kind.isImage ? tr("编辑文字") : tr("编辑副本")) {
+                      model.submit(.review, on: row)
+                    }.help(row.kind.isImage ? tr("编辑文字 ⌘E") : tr("编辑副本 ⌘E"))
+                    if row.kind.isImage {
+                      Button(tr("复制文字")) { model.submit(.recognize, on: row) }.primaryAction()
+                    }
+                  }
+                }.controlSize(.small)
               }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).id(row.id)
           }
@@ -255,7 +267,7 @@ struct HistoryView: View {
             Text(error).foregroundStyle(Color.issueText)
           } else if model.undoItem != nil {
             Text(tr("已从历史移除"))
-            Button(tr("撤销")) { Task { await model.undo() } }
+            Button(tr("撤销")) { model.submitUndo() }
           } else if !results.isEmpty {
             if model.searchTask != nil {
               ProgressView().controlSize(.small).accessibilityLabel(tr("正在搜索全文"))
@@ -343,12 +355,25 @@ struct HistoryView: View {
         .accessibilityAddTraits(model.selected == row.id ? .isSelected : [])
         .accessibilityHint(hint)
         .help(hint)
+      Button {
+        model.preview(row.id)
+        search = true
+      } label: {
+        Image(systemName: model.selected == row.id ? "eye.fill" : "eye")
+          .foregroundStyle(model.selected == row.id ? Color.accentColor : Color.primary)
+          .frame(width: 24, height: 30).contentShape(Rectangle())
+      }.buttonStyle(.plain).help(tr("仅预览，不复制")).accessibilityLabel(tr("预览 %@", row.title))
       if row.kind.isImage && !row.unavailable { icon("pin", tr("直接贴图"), .pin, row) }
       icon(row.star ? "star.fill" : "star", row.star ? tr("取消收藏") : tr("添加收藏"), .star, row)
       icon("trash", tr("移除"), .remove, row)
     }.padding(.horizontal, 7)
+      .onHover { inside in
+        if inside { hoveredID = row.id } else if hoveredID == row.id { hoveredID = nil }
+      }
       .background(
-        model.selected == row.id ? Color.accentColor.opacity(0.18) : .clear,
+        model.selected == row.id
+          ? Color.accentColor.opacity(0.14)
+          : hoveredID == row.id ? Color.primary.opacity(0.06) : .clear,
         in: RoundedRectangle(cornerRadius: 8)
       )
       .contextMenu {
@@ -356,10 +381,14 @@ struct HistoryView: View {
           Button(tr("移除")) { model.submit(.remove, on: row) }
         } else if row.kind.isImage {
           Button(tr("重新标注")) { model.submit(.edit, on: row) }
-          Button(tr("识别文字")) { model.submit(.recognize, on: row) }
+          Button(tr("复制文字")) { model.submit(.recognize, on: row) }
+          Button(tr("编辑文字…")) { model.submit(.review, on: row) }
           Button(tr("保存 PNG…")) { model.submit(.save, on: row) }
         } else {
           Button(tr("复制")) { model.submit(.copy, on: row, copyOnly: true) }
+          if row.kind == .text {
+            Button(tr("编辑副本")) { model.submit(.review, on: row) }
+          }
         }
       }
       .background {
@@ -403,7 +432,6 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     isReleasedWhenClosed = false
     level = .pinKitDialog
     delegate = self
-    acceptsMouseMovedEvents = true
     model.dismiss = { [weak self] in self?.close() }
     let host = NSHostingController(rootView: HistoryView(model: model, history: history))
     host.safeAreaRegions = []
@@ -420,7 +448,8 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     return accepted
   }
 
-  func windowDidResignKey(_ notification: Notification) { if isVisible { close() } }
+  var editingCopy = false
+  func windowDidResignKey(_ notification: Notification) { if isVisible && !editingCopy { close() } }
   func windowWillClose(_ notification: Notification) {
     delegate = nil
     model.close()
@@ -428,15 +457,6 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     onClose()
   }
   override func sendEvent(_ event: NSEvent) {
-    if event.type == .mouseMoved {
-      let point = CGPoint(x: event.locationInWindow.x, y: frame.height - event.locationInWindow.y)
-      if model.listFrame.contains(point),
-        let row = model.rowFrames.first(where: { $0.value.contains(point) }),
-        model.selected != row.key
-      {
-        model.hover(row.key, at: convertPoint(toScreen: event.locationInWindow))
-      }
-    }
     if event.type == .flagsChanged { model.optionHeld = event.modifierFlags.contains(.option) }
     if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
       if event.type == .keyDown && event.keyCode == kVK_Escape {
@@ -464,6 +484,10 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
       switch Int(event.keyCode) {
       case kVK_Escape:
         guard !event.isARepeat else { return }
+        if model.reviewing {
+          model.cancelReview()
+          return
+        }
         if model.discardRequest != nil {
           model.discardRequest = nil
           return
@@ -482,10 +506,20 @@ final class HistoryWindow: NSPanel, NSWindowDelegate {
     super.sendEvent(event)
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if (firstResponder as? NSTextView)?.hasMarkedText() == true {
+      return super.performKeyEquivalent(with: event)
+    }
     if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
       let text = event.charactersIgnoringModifiers, let number = Int(text), (1...9).contains(number)
     {
       if !event.isARepeat { model.confirm(index: number - 1) }
+      return true
+    }
+    if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+      event.keyCode == kVK_ANSI_E,
+      let row = model.current, row.kind != .files, !row.unavailable
+    {
+      if !event.isARepeat { model.submit(.review, on: row) }
       return true
     }
     return handleEditingKey(event) || super.performKeyEquivalent(with: event)

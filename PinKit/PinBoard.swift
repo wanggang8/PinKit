@@ -8,6 +8,7 @@ final class PinBoard {
   let saves = SaveCoordinator()
   var onReturn: () -> Void = {}
   var onRecognize: (Clip) -> Void = { _ in }
+  var onReview: (Clip) -> Void = { _ in }
   var targetScreen: () -> NSScreen? = {
     NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
   }
@@ -54,6 +55,7 @@ final class PinBoard {
       self?.windows.removeAll { $0 === window }
       self?.onReturn()
     }
+    window.onReview = { [weak self] in self?.onReview($0) }
     window.onRecognize = { [weak self] in self?.onRecognize($0) }
     window.setCaptureLevel(capturing)
     windows.append(window)
@@ -84,6 +86,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
   private(set) var zoom: CGFloat = 1
   var onClose: () -> Void = {}
   var onRecognize: (Clip) -> Void = { _ in }
+  var onReview: (Clip) -> Void = { _ in }
   override var canBecomeKey: Bool { !ignoresMouseEvents }
 
   init(
@@ -178,7 +181,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     labels.append((opacity, "透明度"))
     opacity.widthAnchor.constraint(equalToConstant: 66).isActive = true
     controls.addArrangedSubview(opacity)
-    controls.addArrangedSubview(button("doc.on.doc", "复制 ⌘C", #selector(copyPin)))
+    controls.addArrangedSubview(button("text.viewfinder", "复制文字", #selector(recognize)))
+    controls.addArrangedSubview(button("doc.on.doc", "复制图片 ⌘C", #selector(copyPin)))
     controls.addArrangedSubview(button("lock", "锁定并穿透", #selector(lockPin)))
     controls.addArrangedSubview(button("xmark", "关闭贴图", #selector(closePin)))
     controls.setFrameSize(controls.fittingSize)
@@ -199,7 +203,8 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     }
     let menu = NSMenu()
     for (name, action) in [
-      ("复制", #selector(copyPin)), ("保存 PNG…", #selector(savePin)), ("识别文字", #selector(recognize)),
+      ("复制图片", #selector(copyPin)), ("保存 PNG…", #selector(savePin)), ("复制文字", #selector(recognize)),
+      ("编辑文字…", #selector(review)),
       ("锁定并穿透", #selector(lockPin)), ("恢复原始大小", #selector(restore)),
       ("放大", #selector(larger)), ("缩小", #selector(smaller)),
       ("增加透明度", #selector(fade)), ("降低透明度", #selector(brighten)),
@@ -213,6 +218,7 @@ final class PinWindow: NSPanel, NSWindowDelegate {
     accessory?.configure(for: self, menu: menu)
   }
 
+  @objc private func review() { onReview(clip) }
   @objc private func recognize() { onRecognize(clip) }
 
   @objc private func lockPin() {

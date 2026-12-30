@@ -265,26 +265,25 @@ extension DeliveryTests {
     let state = try XCTUnwrap(view.editor.selection)
     XCTAssertEqual(state.marks.count, 1)
     let recognize = f.session.recognizeText
-    f.session.recognizeText = { image, rect in
-      XCTAssertTrue(image === frame.image)
-      XCTAssertEqual(rect, state.rect)
-      return try await recognize(image, rect)
-    }
-    for trigger in 1...2 {
-      if trigger == 1 { bar.send(.ocr) } else { f.session.start(.ocr) }
-      let pending = try XCTUnwrap(f.session.recognition)
-      await pending.value
-      XCTAssertEqual(f.board.writes, trigger)
-      XCTAssertTrue(tools.result.contains("2026"))
-      XCTAssertTrue(view.editor.canRedo)
-      XCTAssertEqual(view.editor.selection, state)
-      XCTAssertTrue(f.session.activeCanvas === view)
-    }
+    bar.send(.ocr)
+    await f.session.recognition?.value
+    XCTAssertEqual(f.board.writes, 1)
+    XCTAssertTrue(tools.result.contains("2026"))
+    XCTAssertNil(f.session.activeCanvas)
+    XCTAssertTrue(f.session.canRestoreDraft)
+    f.session.restoreDraft()
+    let restored = try XCTUnwrap(f.session.activeCanvas)
+    XCTAssertTrue(restored.editor.canRedo)
+    XCTAssertEqual(restored.editor.selection?.marks.count, 1)
+    try XCTUnwrap(restored.toolbar.controls as? CaptureBar).send(.redo)
+    XCTAssertEqual(restored.editor.selection?.marks.count, 2)
+    f.session.start(.ocr)
+    await f.session.recognition?.value
+    XCTAssertNil(f.session.activeCanvas)
+    XCTAssertEqual(f.board.writes, 2)
     await f.history.flush()
     let rows = try await f.history.store.list()
     XCTAssertEqual(rows.map(\.title), [tools.result])
-    bar.send(.redo)
-    XCTAssertEqual(view.editor.selection?.marks.count, 2)
     let result = tools.result
     f.session.recognizeText = recognize
     f.session.finish()
@@ -380,7 +379,10 @@ extension DeliveryTests {
     let original = try XCTUnwrap(view.editor.selection)
     XCTAssertEqual(original.rect, rect)
     let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
-    for name in ["标注颜色", "复制截图 ⌘C"] {
+    try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "标注" })
+      .performClick(nil)
+    view.layoutSubtreeIfNeeded()
+    for name in ["标注颜色", "复制图片 ⌘C"] {
       let button = try XCTUnwrap(bar.subviews.first { $0.toolTip == name })
       let p = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: view)
       XCTAssertTrue(view.hitTest(view.convert(p, to: view.superview)) === button)
@@ -612,7 +614,7 @@ extension DeliveryTests {
       switch trigger {
       case .button:
         let bar = try XCTUnwrap(view.toolbar.controls as? CaptureBar)
-        try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "复制" })
+        try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "复制图片" })
           .performClick(nil)
       case .enter, .shortcut:
         let isEnter = trigger == .enter
@@ -781,5 +783,27 @@ extension DeliveryTests {
     XCTAssertEqual(f.alerts.last?.informativeText, CaptureError.displayChanged.localizedDescription)
     XCTAssertEqual(f.board.text, "sentinel")
     XCTAssertEqual(f.board.writes, 0)
+  }
+}
+
+extension DeliveryTests {
+  func testPlainOCRReturnsButEditingAndMarkedSelectionsStayRecoverable() async throws {
+    let f = try CaptureFixture()
+    defer { f.close() }
+    f.session.recognizeText = { _, _ in "recognized" }
+    var reviewing: CaptureView?
+    f.session.reviewResult = { reviewing = $0 }
+    let view = try f.select()
+    view.recognizeSelection(edit: true)
+    await f.session.recognition?.value
+    XCTAssertTrue(reviewing === view)
+    XCTAssertEqual(f.board.writes, 0)
+    f.session.returnFromText(view, copied: false)
+    XCTAssertTrue(f.session.activeCanvas === view)
+    view.recognizeSelection()
+    await f.session.recognition?.value
+    XCTAssertEqual(f.board.text, "recognized")
+    XCTAssertEqual(f.board.writes, 1)
+    XCTAssertNil(f.session.activeCanvas)
   }
 }

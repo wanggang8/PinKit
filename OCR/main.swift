@@ -11,8 +11,26 @@ DispatchQueue.global(qos: .userInitiated).async {
     let languages = ["zh-Hans", "en-US"].filter { supported.contains($0) }
     if !languages.isEmpty { request.recognitionLanguages = languages }
     try VNImageRequestHandler(data: png, options: [:]).perform([request])
-    let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-    try FileHandle.standardOutput.write(contentsOf: Data(lines.joined(separator: "\n").utf8))
+    let observations = request.results ?? []
+    let output: Data
+    if CommandLine.arguments.dropFirst().elementsEqual(["--regions"]) {
+      struct Region: Encodable {
+        let text: String
+        let rect: CGRect
+      }
+      let regions = observations.compactMap { item -> Region? in
+        guard let text = item.topCandidates(1).first?.string, !text.isEmpty else { return nil }
+        let box = item.boundingBox
+        return Region(
+          text: text,
+          rect: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
+      }
+      output = try JSONEncoder().encode(regions)
+    } else {
+      let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+      output = Data(lines.joined(separator: "\n").utf8)
+    }
+    try FileHandle.standardOutput.write(contentsOf: output)
   } catch {
     FileHandle.standardError.write(
       Data(

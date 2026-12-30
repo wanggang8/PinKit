@@ -481,7 +481,7 @@ extension PanelInteractionTests {
       let png = try Data(contentsOf: file)
       XCTAssertEqual(png, try Renderer.png(source.image, selection: selection))
       XCTAssertEqual(board.writes, 0)
-      try toolbar("复制截图 ⌘C")
+      try toolbar("复制图片 ⌘C")
       try await waitUntil { session.activeCanvas == nil }
       XCTAssertEqual(board.items.first?.data(forType: .png), png)
       XCTAssertEqual(board.writes, 1)
@@ -490,7 +490,7 @@ extension PanelInteractionTests {
 }
 
 extension PanelInteractionTests {
-  func testHoverThenArrowAndReturnUseTheSameRow() async throws {
+  func testMouseTravelDoesNotDisplacePreviewOrArrowTarget() async throws {
     try await withPreferences { prefs, board in
       let store = prefs.history.store
       for i in 1...3 { try await store.record(.text("line-\(i)")) }
@@ -516,8 +516,9 @@ extension PanelInteractionTests {
             timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 0,
             pressure: 0)))
-      try await waitUntil { panel.model.selected == first.id }
+      XCTAssertEqual(panel.model.selected, rows.last?.id)
       XCTAssertEqual(board.writes, 0)
+      panel.model.preview(first.id)
       try key(kVK_DownArrow, "\u{F701}", in: panel)
       try await Task.sleep(for: .milliseconds(180))
       XCTAssertEqual(panel.model.current?.title, "line-2")

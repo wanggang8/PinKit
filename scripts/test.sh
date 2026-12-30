@@ -6,8 +6,12 @@ mode="${1:-all}"
 set --
 case "$mode" in
   core)
-    for suite in SmartPasteTests LoginItemTests AutoScrollTests StitchingTests ScrollCompatibilityTests PrivacyRegressionTests ToolTests/testRecognitionWithSyntheticText LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTextTests HistoryRepairTests HistoryWriteBufferTests HistoryPressureTests HistoryLibraryTests HistoryTests HistoryPersistenceTests \
+    for suite in InteractionTests HistoryCommandTests SmartPasteTests LoginItemTests AutoScrollTests StitchingTests ScrollCompatibilityTests PrivacyRegressionTests ToolTests/testRecognitionWithSyntheticText LanguageTests EditorTests RendererTests PermissionTests ClipboardPolicyTests HistoryTextTests HistoryRepairTests HistoryWriteBufferTests HistoryPressureTests HistoryLibraryTests HistoryTests HistoryPersistenceTests \
       GlassTests/testIconResources \
+      HistorySearchTests/testPreviewChangesOnlyExplicitlyAndClickCopiesItsOwnRow \
+      HistorySearchTests/testImageRecognitionKeepsSourceUntilSuccessfulWrite \
+      HistorySearchTests/testReviewPreservesTheOriginalAndDoesNotCopyOrDismiss \
+      HistorySearchTests/testClosingHistoryCancelsPendingReviewAndDoesNotWrite \
       HistorySearchTests/testConfirmDuringFullTextSearchUsesTheRequestedResult \
       HistorySearchTests/testDeferredHistoryKeysCannotCopyAfterChanges \
       HistorySearchTests/testHistoryThumbnailSizesAndRemovalNeverReplaceTheOriginal \
@@ -16,7 +20,7 @@ case "$mode" in
       set -- "$@" "-only-testing:PinKitTests/$suite"
     done ;;
   history)
-    for suite in HistoryTextTests HistoryRepairTests HistoryWriteBufferTests HistoryPressureTests HistoryLibraryTests HistoryTests HistorySearchTests HistoryPersistenceTests \
+    for suite in InteractionTests HistoryCommandTests HistoryTextTests HistoryRepairTests HistoryWriteBufferTests HistoryPressureTests HistoryLibraryTests HistoryTests HistorySearchTests HistoryPersistenceTests \
       PanelInteractionTests/testHistoryClearCancelAndConfirm \
       PanelInteractionTests/testSmartPasteUsesOnlyExplicitConfirmationAndHonorsOption \
       PanelInteractionTests/testClipboardOptionsEditExclusionsAndRapidMode \

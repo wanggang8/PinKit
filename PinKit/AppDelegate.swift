@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var pins: PinBoard!
   private let resumeItem = NSMenuItem(
     title: "", action: #selector(resume), keyEquivalent: "")
+  private let discardDraftItem = NSMenuItem(
+    title: "", action: #selector(discardCaptureDraft), keyEquivalent: "")
   private let visibilityItem = NSMenuItem(
     title: "", action: #selector(toggleTools), keyEquivalent: "")
   private let lastAreaItem = NSMenuItem(title: "", action: #selector(repeatArea), keyEquivalent: "")
@@ -65,11 +67,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     session.onResult = { [weak self] text, allowed in
       self?.tools.receiveOCR(text, canRecord: allowed)
     }
+    pins.onReview = { [weak self] in self?.session.recognizeImage($0, edit: true) }
     pins.onRecognize = { [weak self] clip in self?.session.recognizeImage(clip) }
     session.moreMenu = { [weak self] in self?.captureMenu() }
     session.editResult = { [weak self] in self?.editResult() }
+    session.reviewResult = { [weak self] view in
+      self?.showTool(json: false, canvas: view, fromPin: view == nil)
+    }
     history.onFailure = { [weak self] in self?.session.notice.show($0) }
-    history.onClear = { [weak self] in self?.historyWindow?.close() }
+    history.onClear = { [weak self] in
+      self?.historyWindow?.close()
+      self?.session.discardDraft()
+    }
+    let center = NSWorkspace.shared.notificationCenter
+    for event in [
+      NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+      NSWorkspace.screensDidSleepNotification,
+    ] {
+      center.addObserver(self, selector: #selector(discardCaptureDraft), name: event, object: nil)
+    }
     pins.onReturn = { [weak self] in self?.session.resume() }
     permissionItem.target = self
     permissionHint.isEnabled = false
@@ -85,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         resumeItem.target = self
         resumeItem.isHidden = true
         menu.addItem(resumeItem)
+        discardDraftItem.target = self
+        discardDraftItem.isHidden = true
+        menu.addItem(discardDraftItem)
         visibilityItem.target = self
         visibilityItem.isHidden = true
         menu.addItem(visibilityItem)
@@ -143,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     preferences.title = tr("设置…")
     quit.title = tr("退出拾屏")
     resumeItem.title = tr("继续编辑截图")
+    discardDraftItem.title = tr("丢弃截图草稿")
     resultItem.title = tr("上次识字结果…")
     permissionItem.title = tr("打开录屏权限设置…")
     permissionHint.title = tr("允许录屏后，请退出并重新打开拾屏")
@@ -196,13 +216,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     pauseItem.isHidden = !settings.history.policy.enabled
     pauseItem.title = settings.history.policy.paused ? tr("恢复历史记录") : tr("暂停历史记录")
     visibilityItem.isHidden = session?.activeCanvas == nil
-    resumeItem.isHidden = visibilityItem.isHidden || pins.windows.isEmpty
+    resumeItem.isHidden =
+      !session.canRestoreDraft && (visibilityItem.isHidden || pins.windows.isEmpty)
+    discardDraftItem.isHidden = session.draft == nil
     visibilityItem.title = session?.activeCanvas?.hiddenTools == true ? tr("显示工具栏") : tr("隐藏工具栏")
-    resultItem.isHidden = !tools.hasOCR
+    resultItem.isHidden = !tools.hasOCR && session.pendingResult == nil
+    resultItem.title = session.pendingResult == nil ? tr("上次识字结果…") : tr("未复制的识字结果…")
     for (action, item) in commands {
       item.isEnabled = session.scrolling == nil
       let title =
-        action == .ocr ? (session.activeCanvas == nil ? tr("框选识字") : tr("识别选区文字")) : action.name
+        action == .ocr ? (session.activeCanvas == nil ? tr("框选识字") : tr("复制文字")) : action.name
       item.image?.accessibilityDescription = title
       item.title = title + (settings.shortcut.active(action).map { "    " + $0.label } ?? "")
     }
@@ -233,7 +256,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return menu
   }
 
-  @objc private func resume() { session.resume() }
+  @objc private func discardCaptureDraft() { session?.discardDraft() }
+
+  @objc private func resume() {
+    if session.canRestoreDraft {
+      prepareCommand(.capture)
+      session.restoreDraft()
+    } else {
+      session.resume()
+    }
+  }
   @objc private func toggleTools() { session.toggleTools() }
 
   @objc private func quickSave() { session.activeCanvas?.output(.quickSave) }
@@ -254,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func openSettings() {
     cancelHistoryAction()
     session.cancelRecognition()
-    toolPanel?.close()
+    dismissEditor()
     historyWindow?.close()
     if settings.history.restricted { settings.history.configureObservation() }
     if preferencesWindow == nil { preferencesWindow = SettingsWindow(settings) }
@@ -307,9 +339,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyWindow = window
     window.model.destination = destination
     window.model.copyReason = reason
-    window.model.onEditImage = { [weak self] clip in self?.session.editImage(clip) }
-    window.model.onRecognize = { [weak self] clip, change in
-      self?.session.recognizeImage(clip, initialCount: change)
+    let origin = ReturnFocus.source
+    window.model.onEditImage = { [weak self] clip in self?.session.editImage(clip, returnTo: origin)
+    }
+    window.model.onTextCopied = { [weak self] text, allowed in
+      self?.session.receivedText(text, canRecord: allowed)
+      self?.session.notice.show(tr("文字已复制"))
+    }
+    window.model.onDelivered = { [weak self] in self?.finishAuxiliary(returnTo: origin) }
+    window.model.imageText = { [weak self] clip in
+      guard let self else { throw CancellationError() }
+      return try await session.imageText(clip)
+    }
+    window.model.onReview = { [weak self, weak window] text, json, allowed in
+      guard let self, let window, historyWindow === window else { return }
+      cancelHistoryAction()
+      window.model.destination = nil
+      window.editingCopy = true
+      window.orderOut(nil)
+      let draft = TextTools(settings.history.clipboard)
+      draft.editingJSON = json
+      if json {
+        draft.json = text
+        if !allowed { draft.restrictRecording() }
+      } else {
+        draft.receiveOCR(text, canRecord: allowed)
+      }
+      presentEditor(draft, origin: .history) { [weak window, weak self] copied in
+        guard let window else { return }
+        window.editingCopy = false
+        if copied {
+          window.close()
+          self?.finishAuxiliary(returnTo: origin)
+        } else {
+          window.makeKeyAndOrderFront(nil)
+        }
+      }
     }
     window.model.notify = { [weak self] in self?.session.notice.show($0) }
     window.model.openPrivacy = { [weak self] in
@@ -321,25 +386,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     window.makeKeyAndOrderFront(nil)
   }
 
-  @objc private func editResult() { showTool(json: false) }
+  @objc private func editResult() {
+    session.takePendingResult()
+    showTool(json: false, canvas: session.resultCanvas)
+  }
 
-  private func showTool(json: Bool) {
+  private func finishAuxiliary(returnTo origin: NSRunningApplication?) {
+    if session.activeCanvas != nil {
+      session.endTemporaryCapture()
+    } else {
+      ReturnFocus.restore(origin)
+    }
+  }
+
+  private func showTool(json: Bool, canvas: CaptureView? = nil, fromPin: Bool = false) {
+    let origin = ReturnFocus.source
+    let parent = canvas ?? (fromPin ? nil : session.activeCanvas)
     cancelHistoryAction()
     session.cancelRecognition()
     historyWindow?.close()
-    toolPanel?.close()
+    dismissEditor()
     tools.editingJSON = json
     tools.failure = nil
-    let panel = TextToolPanel(tools: tools)
+    let source: EditorOrigin =
+      fromPin
+      ? .pin : parent?.selectingText == true ? .regions : parent == nil ? .standalone : .selection
+    presentEditor(tools, origin: source) { [weak self, weak parent] copied in
+      if let parent {
+        self?.session.returnFromText(parent, copied: copied)
+      } else {
+        ReturnFocus.restore(origin)
+      }
+    }
+  }
+
+  private func presentEditor(
+    _ draft: TextTools, origin: EditorOrigin, completion: @escaping (Bool) -> Void
+  ) {
+    let panel = TextToolPanel(tools: draft, origin: origin)
+    panel.onReturn = { [weak self] copied in
+      self?.toolPanel = nil
+      completion(copied)
+    }
     toolPanel = panel
     NSApp.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
   }
 
+  private func dismissEditor() {
+    toolPanel?.onReturn = nil
+    toolPanel?.close()
+    toolPanel = nil
+    if let window = historyWindow, window.editingCopy { window.close() }
+  }
+
   private func prepareCommand(_ command: Command) {
     session.cancelRecognition()
     session.notice.dismiss()
-    toolPanel?.close()
+    dismissEditor()
     preferencesWindow?.close()
     if command != .history {
       cancelHistoryAction()
@@ -380,6 +484,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     NotificationCenter.default.removeObserver(self, name: LanguageSettings.changed, object: nil)
     openingHistory?.cancel()
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
+    session?.discardDraft()
     session?.finish()
     settings?.history.stop()
     settings?.shortcut.stop()

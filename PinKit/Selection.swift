@@ -154,6 +154,20 @@ struct Editor {
       || future.contains { !$0.marks.isEmpty }
   }
 
+  func rebased(to area: CGRect) -> Editor {
+    func local(_ value: Selection) -> Selection {
+      var copy = value
+      copy.move(by: CGPoint(x: -area.minX, y: -area.minY), within: area.size)
+      return copy
+    }
+    var copy = Editor()
+    copy.selection = selection.map(local)
+    // Stop at the first operation that would require pixels outside the crop.
+    copy.past = past.reversed().prefix { area.contains($0.rect) }.reversed().map(local)
+    copy.future = future.reversed().prefix { area.contains($0.rect) }.reversed().map(local)
+    return copy
+  }
+
   mutating func commit(_ next: Selection) {
     guard next != selection else { return }
     if let selection { past.append(selection) }
